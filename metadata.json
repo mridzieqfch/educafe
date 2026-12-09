@@ -1,0 +1,6 @@
+{
+  "name": "EduCafe ITPLN",
+  "description": "Prototipe web pemesanan EduCafe ITPLN dengan tiga tema peran berbeda: Pelanggan (hijau ramah), Admin (dashboard biru-abu), dan Barista (layar gelap kontras tinggi).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
