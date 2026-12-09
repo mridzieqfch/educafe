@@ -1,11 +1,15 @@
 import React, { useMemo } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Clock, Sparkles } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
-import { getBaristaQueues, summarizeOrderItems } from '../../domain/cafeLogic';
+import {
+  canPickUpEarlyNow,
+  getBaristaQueues,
+  summarizeOrderItems,
+} from '../../domain/cafeLogic';
 import { RoleMenuButton } from '../RoleMenuButton';
 
 export function BaristaQueueView() {
-  const { state, baristaMarkReady } = useCafe();
+  const { state, serverTime, baristaMarkReady } = useCafe();
 
   const { perluDibuat, siapDiambil } = useMemo(
     () => getBaristaQueues(state.orders),
@@ -22,11 +26,15 @@ export function BaristaQueueView() {
               Antrian Barista
             </h1>
             <p className="mt-2 text-sm sm:text-base text-[#A3B1BA] leading-relaxed">
-              Urut dari slot pickup terdekat. Kamu hanya menandai pesanan yang sudah selesai dibuat.
+              Urut dari slot pickup terdekat. Menandai pesanan siap otomatis mengirim notifikasi ke pelanggan (boleh diambil lebih awal).
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="px-3.5 py-2.5 rounded-xl bg-[#1A2226] border border-[#2D3940] text-[#DCE5EB] text-sm font-mono font-semibold inline-flex items-center gap-2 tabular-nums whitespace-nowrap">
+              <Clock className="w-4 h-4 text-[#74D7B0]" aria-hidden="true" />
+              <span>{serverTime.timeLabel}</span>
+            </div>
             <div className="px-4 py-2.5 rounded-xl bg-[#2A2213] border border-[#4A3B1C] text-[#F4BE4F] text-sm font-semibold whitespace-nowrap">
               Pesanan dibatalkan tidak ditampilkan
             </div>
@@ -85,12 +93,15 @@ export function BaristaQueueView() {
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm sm:text-base font-medium text-[#A3B1BA] tabular-nums">
-                            <span>Pesanan {order.code}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="text-[#DCE5EB] font-semibold">
-                              ambil pukul {order.slotTime}
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm sm:text-base font-medium text-[#A3B1BA] tabular-nums">
+                            <span className="px-2.5 py-0.5 rounded-lg bg-[#273238] border border-[#3B4B54] font-mono text-base sm:text-lg font-extrabold text-[#F4BE4F]">
+                              No. {order.code}
                             </span>
+                            <span className="text-[#DCE5EB] font-semibold">
+                              slot {order.slotTime}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{order.customerName}</span>
                             {order.status === 'Diproses' && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -101,14 +112,14 @@ export function BaristaQueueView() {
                             )}
                           </div>
 
-                          <p className="mt-2.5 text-2xl sm:text-[26px] font-extrabold text-white leading-snug tracking-[0.01em]">
+                          <p className="mt-3 text-2xl sm:text-[26px] font-extrabold text-white leading-snug tracking-[0.01em]">
                             {summary}
                           </p>
                         </div>
 
                         <button
                           type="button"
-                          aria-label={`Tandai Pesanan ${order.code} selesai disiapkan`}
+                          aria-label={`Tandai Pesanan No. ${order.code} selesai disiapkan`}
                           onClick={() => baristaMarkReady(order.id)}
                           className="min-h-[52px] px-7 rounded-2xl bg-[#F4BE4F] hover:bg-[#F7CC6E] active:scale-[0.98] text-[#111618] text-base font-extrabold whitespace-nowrap shrink-0 transition-all focus-ring-barista"
                         >
@@ -147,19 +158,35 @@ export function BaristaQueueView() {
               </div>
             ) : (
               <div className="space-y-4">
-                {siapDiambil.map((order) => (
-                  <article
-                    key={order.id}
-                    className="rounded-2xl bg-[#12332A] border border-[#1E5445] p-6"
-                  >
-                    <p className="text-sm sm:text-base font-medium text-[#A4DBC6] tabular-nums">
-                      Pesanan {order.code} · pukul {order.slotTime}
-                    </p>
-                    <p className="mt-2 text-xl sm:text-2xl font-extrabold text-white leading-snug tracking-[0.01em]">
-                      {summarizeOrderItems(order, true)}
-                    </p>
-                  </article>
-                ))}
+                {siapDiambil.map((order) => {
+                  const readyEarly = canPickUpEarlyNow(order, serverTime.minutes);
+                  return (
+                    <article
+                      key={order.id}
+                      className="rounded-2xl bg-[#12332A] border border-[#1E5445] p-6"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="px-3 py-1 rounded-xl bg-[#74D7B0] text-[#0D231D] font-mono text-xl font-extrabold tabular-nums">
+                            {order.code}
+                          </span>
+                          <span className="text-sm sm:text-base font-medium text-[#A4DBC6] tabular-nums">
+                            slot {order.slotTime} · {order.customerName}
+                          </span>
+                        </div>
+                        {readyEarly && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F4BE4F]/20 border border-[#F4BE4F]/40 text-[#F4BE4F] text-xs font-bold">
+                            <Sparkles className="w-3 h-3" aria-hidden="true" />
+                            Ambil awal OK
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-3 text-xl sm:text-2xl font-extrabold text-white leading-snug tracking-[0.01em]">
+                        {summarizeOrderItems(order, true)}
+                      </p>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </section>

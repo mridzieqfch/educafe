@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
+  Clock,
   LayoutDashboard,
   LogOut,
   MonitorPlay,
@@ -25,7 +26,16 @@ export function RoleMenuButton({
   variant,
   menuDirection = 'bottom-right',
 }: RoleMenuButtonProps) {
-  const { currentUser, switchRole, logout, resetDemoData } = useCafe();
+  const {
+    currentUser,
+    serverTime,
+    switchRole,
+    logout,
+    resetDemoData,
+    setSimulatedServerTime,
+    advanceSimulatedServerMinutes,
+    simulateNextDay,
+  } = useCafe();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -83,6 +93,13 @@ export function RoleMenuButton({
         ? 'border-[#E6ECF5]'
         : 'border-[#E5EEE9]';
 
+  const chipStyles =
+    variant === 'barista'
+      ? 'bg-[#253036] hover:bg-[#314048] text-[#E2E8F0]'
+      : variant === 'admin'
+        ? 'bg-[#F3F6FA] hover:bg-[#E9F0FC] text-[#1E2B42]'
+        : 'bg-[#EEF5F1] hover:bg-[#DFEFE6] text-[#12211B]';
+
   const handleSelectRole = (role: UserRole) => {
     switchRole(role);
     setOpen(false);
@@ -113,7 +130,7 @@ export function RoleMenuButton({
       {open && (
         <div
           role="menu"
-          className={`absolute ${popoverPosition} w-64 rounded-2xl border shadow-lg p-2 z-50 ${menuStyles}`}
+          className={`absolute ${popoverPosition} w-72 rounded-2xl border shadow-lg p-2 z-50 ${menuStyles}`}
         >
           <div className={`px-3 py-2 border-b ${dividerColor}`}>
             <p className="text-sm font-bold truncate">{currentUser?.name ?? 'Pengguna'}</p>
@@ -170,6 +187,49 @@ export function RoleMenuButton({
                 <span className="text-xs font-semibold text-[#F4BE4F]">Aktif</span>
               )}
             </button>
+          </div>
+
+          {/* Quick Prototype Server Clock Controls */}
+          <div className={`px-3 py-2.5 border-t ${dividerColor}`}>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className={`font-semibold inline-flex items-center gap-1.5 ${mutedText}`}>
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                Jam server
+              </span>
+              <span className="font-mono font-bold tabular-nums">
+                {serverTime.timeLabel} · {serverTime.date.slice(5)}
+              </span>
+            </div>
+            <div className="mt-2 grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSimulatedServerTime(12 * 60)}
+                className={`h-7 rounded-lg text-[11px] font-mono font-semibold tabular-nums transition-colors ${chipStyles}`}
+              >
+                12.00
+              </button>
+              <button
+                type="button"
+                onClick={() => setSimulatedServerTime(12 * 60 + 10)}
+                className={`h-7 rounded-lg text-[11px] font-mono font-semibold tabular-nums transition-colors ${chipStyles}`}
+              >
+                12.10
+              </button>
+              <button
+                type="button"
+                onClick={() => advanceSimulatedServerMinutes(5)}
+                className={`h-7 rounded-lg text-[11px] font-semibold tabular-nums transition-colors ${chipStyles}`}
+              >
+                +5m
+              </button>
+              <button
+                type="button"
+                onClick={simulateNextDay}
+                className={`h-7 rounded-lg text-[11px] font-semibold transition-colors ${chipStyles}`}
+              >
+                +1 hr
+              </button>
+            </div>
           </div>
 
           <div className={`pt-1.5 border-t ${dividerColor} space-y-0.5`}>

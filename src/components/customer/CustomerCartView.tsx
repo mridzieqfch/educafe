@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, Minus, Plus, ShoppingBag } from 'lucide-react';
+import { ChevronLeft, Clock, Minus, Plus, ShieldCheck, ShoppingBag } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
 import {
   calculateCartTotal,
+  formatMinutesAsTime,
   formatRupiah,
-  getSlotRemaining,
-  isSlotFull,
+  getEarliestPickupSlotMinutes,
+  getSlotAvailability,
+  sortPickupSlots,
 } from '../../domain/cafeLogic';
 
 interface CustomerCartViewProps {
@@ -17,18 +19,37 @@ export function CustomerCartView({
   onBack,
   onOrderConfirmed,
 }: CustomerCartViewProps) {
-  const { state, cart, updateCartQty, placeOrder } = useCafe();
+  const { state, serverTime, cart, updateCartQty, placeOrder } = useCafe();
 
-  const defaultSlotId = useMemo(() => {
-    const preferred = state.slots.find(
-      (s) => s.startTime === '12.15' && !isSlotFull(s, state.orders)
-    );
-    if (preferred) return preferred.id;
-    const firstAvailable = state.slots.find((s) => !isSlotFull(s, state.orders));
-    return firstAvailable?.id ?? '';
-  }, [state.slots, state.orders]);
+  const sortedSlots = useMemo(() => sortPickupSlots(state.slots), [state.slots]);
 
-  const [selectedSlotId, setSelectedSlotId] = useState<string>(defaultSlotId);
+  const slotEntries = useMemo(() => {
+    return sortedSlots.map((slot) => ({
+      slot,
+      availability: getSlotAvailability(
+        slot,
+        state.orders,
+        serverTime.minutes,
+        state.minLeadMinutes
+      ),
+    }));
+  }, [sortedSlots, state.orders, serverTime.minutes, state.minLeadMinutes]);
+
+  const earliestSelectableSlot = useMemo(
+    () => slotEntries.find((entry) => entry.availability.isSelectable)?.slot ?? null,
+    [slotEntries]
+  );
+
+  const earliestSlotMinutes = getEarliestPickupSlotMinutes(
+    serverTime.minutes,
+    state.minLeadMinutes
+  );
+  const earliestSlotTimeLabel =
+    earliestSlotMinutes >= 1440 ? 'Besok' : formatMinutesAsTime(earliestSlotMinutes);
+
+  const [selectedSlotId, setSelectedSlotId] = useState<string>(
+    () => earliestSelectableSlot?.id ?? ''
+  );
   const [error, setError] = useState<string | null>(null);
 
   const detailedItems = useMemo(() => {
@@ -44,16 +65,16 @@ export function CustomerCartView({
 
   const totalPrice = calculateCartTotal(cart, state.menuItems);
 
-  const activeSlot = state.slots.find((s) => s.id === selectedSlotId);
-  const isSelectedSlotAvailable = activeSlot
-    ? !isSlotFull(activeSlot, state.orders)
-    : false;
+  const activeEntry = slotEntries.find((e) => e.slot.id === selectedSlotId) ?? null;
+  const activeSlot = activeEntry?.slot ?? null;
+  const isSelectedSlotAvailable = activeEntry?.availability.isSelectable ?? false;
 
   const handleConfirm = () => {
-    if (!selectedSlotId || !isSelectedSlotAvailable) {
-      setError('Pilih jadwal pickup yang masih tersedia.');
+    if (!selectedSlotId) {
+      setError('Pilih jadwal pickup yang tersedia terlebih dahulu.');
       return;
     }
+    // Always invoke placeOrder so authoritative server-time re-validation runs on click
     const result = placeOrder(selectedSlotId);
     if (result.error) {
       setError(result.error);
@@ -144,27 +165,72 @@ export function CustomerCartView({
               ))}
             </section>
 
-            {/* Pickup Slot Selector matching Concept Page 3 */}
+            {/* Pickup Slot Selector (15-minute schedule + server lead time) */}
             <section aria-labelledby="pickup-slot-heading">
-              <h2
-                id="pickup-slot-heading"
-                className="text-lg font-bold text-[#12211B]"
-              >
-                Pilih jadwal pickup
-              </h2>
-              <p className="mt-1 text-sm text-[#52665E]">
-                Hari ini · sisa kapasitas tiap slot ditampilkan
-              </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2
+                  id="pickup-slot-heading"
+                  className="text-lg font-bold text-[#12211B]"
+                >
+                  Pilih jadwal pickup
+                </h2>
+                <span className="text-xs font-semibold text-[#0F6B54] bg-[#E5F2EC] px-2.5 py-1 rounded-full tabular-nums">
+                  Slot per 15 menit
+                </span>
+              </div>
+
+              {/* Authoritative Server Time & Lead Time Info Strip */}
+              <div className="mt-3 rounded-2xl bg-white border border-[#DCE6E0] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-[#344940]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#12211B] tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-[#0F6B54]" aria-hidden="true" />
+                    Jam server {serverTime.timeLabel}
+                  </span>
+                  <span aria-hidden="true" className="text-[#B8C7BF]">
+                    ·
+                  </span>
+                  <span className="tabular-nums">
+                    Jeda minimal{' '}
+                    <strong className="text-[#12211B]">
+                      {state.minLeadMinutes} menit
+                    </strong>
+                  </span>
+                  <span aria-hidden="true" className="text-[#B8C7BF]">
+                    ·
+                  </span>
+                  <span className="tabular-nums">
+                    Paling cepat{' '}
+                    <strong className="text-[#0F6B54]">
+                      {earliestSlotTimeLabel}
+                    </strong>
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1 text-[11px] text-[#52665E]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#0F6B54]" aria-hidden="true" />
+                  Dicek ulang saat Konfirmasi
+                </span>
+              </div>
 
               <div
                 role="radiogroup"
                 aria-label="Jadwal pickup"
                 className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-3"
               >
-                {state.slots.map((slot) => {
-                  const remaining = getSlotRemaining(slot, state.orders);
-                  const full = remaining <= 0;
-                  const selected = selectedSlotId === slot.id && !full;
+                {slotEntries.map(({ slot, availability }) => {
+                  const disabled = !availability.isSelectable;
+                  const selected = selectedSlotId === slot.id && !disabled;
+                  const isEarliestOption =
+                    earliestSelectableSlot?.id === slot.id &&
+                    slot.dateLabel === 'Hari ini';
+
+                  let statusText = `Sisa ${availability.remaining}`;
+                  if (availability.isPast) {
+                    statusText = 'Sudah lewat';
+                  } else if (availability.isTooSoon) {
+                    statusText = `Jeda < ${state.minLeadMinutes} mnt`;
+                  } else if (availability.isFull) {
+                    statusText = 'Penuh';
+                  }
 
                   return (
                     <button
@@ -172,23 +238,23 @@ export function CustomerCartView({
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      disabled={full}
+                      disabled={disabled}
                       onClick={() => {
                         setSelectedSlotId(slot.id);
                         setError(null);
                       }}
                       className={`text-left rounded-2xl p-4 border transition-all focus-ring-green ${
-                        full
+                        disabled
                           ? 'bg-[#ECEFED] border-[#E0E4E1] text-[#7D8A84]'
                           : selected
                             ? 'bg-[#E5F2EC] border-[#0F6B54] ring-1 ring-[#0F6B54]'
                             : 'bg-white border-[#DCE5DF] hover:border-[#0F6B54]'
                       }`}
                     >
-                      <div className="flex items-baseline justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2">
                         <span
                           className={`text-base font-bold tabular-nums ${
-                            full
+                            disabled
                               ? 'text-[#73807A]'
                               : selected
                                 ? 'text-[#0F6B54]'
@@ -197,38 +263,61 @@ export function CustomerCartView({
                         >
                           {slot.startTime}
                         </span>
-                        {slot.dateLabel !== 'Hari ini' && (
+                        {isEarliestOption ? (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#0F6B54]/10 text-[#0F6B54] whitespace-nowrap">
+                            Paling cepat
+                          </span>
+                        ) : slot.dateLabel !== 'Hari ini' ? (
                           <span className="text-xs text-[#52665E]">
                             {slot.dateLabel}
                           </span>
-                        )}
+                        ) : null}
                       </div>
                       <p
                         className={`mt-1 text-sm tabular-nums ${
-                          full
+                          disabled
                             ? 'text-[#7D8A84] font-medium'
                             : selected
                               ? 'text-[#0F6B54] font-semibold'
                               : 'text-[#52665E]'
                         }`}
                       >
-                        {full ? 'Penuh' : `Sisa ${remaining}`}
+                        {statusText}
                       </p>
                     </button>
                   );
                 })}
               </div>
 
-              <p className="mt-4 text-sm text-[#52665E]">
-                Pesanan bisa dibatalkan selama statusnya masih Diterima.
-              </p>
+              <div className="mt-4 space-y-1.5 text-xs sm:text-sm text-[#52665E]">
+                <p>
+                  Jam slot bukan jam wajib — jika pesanan sudah{' '}
+                  <strong className="text-[#12211B]">Siap diambil</strong> lebih awal,
+                  kamu boleh langsung mengambilnya.
+                </p>
+                <p>Pesanan bisa dibatalkan selama statusnya masih Diterima.</p>
+              </div>
 
               {error && (
                 <div
                   role="alert"
-                  className="mt-4 rounded-xl bg-[#FDF2F2] border border-[#F5C6C6] px-4 py-3 text-sm font-medium text-[#A61B1B]"
+                  className="mt-4 rounded-xl bg-[#FDF2F2] border border-[#F5C6C6] px-4 py-3 text-sm font-medium text-[#A61B1B] space-y-2.5"
                 >
-                  {error}
+                  <p>{error}</p>
+                  {earliestSelectableSlot &&
+                    earliestSelectableSlot.id !== selectedSlotId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSlotId(earliestSelectableSlot.id);
+                          setError(null);
+                        }}
+                        className="h-9 px-3.5 rounded-lg bg-[#A61B1B] hover:bg-[#8A1616] text-white text-xs font-semibold transition-colors"
+                      >
+                        Pilih slot tercepat ({earliestSelectableSlot.dateLabel},{' '}
+                        {earliestSelectableSlot.startTime})
+                      </button>
+                    )}
                 </div>
               )}
             </section>
@@ -260,10 +349,26 @@ export function CustomerCartView({
               <div className="py-4 space-y-2 border-b border-[#EBF0ED] text-sm">
                 <div className="flex items-center justify-between">
                   <span className="text-[#52665E]">Jadwal pickup</span>
-                  <span className="font-semibold text-[#0F6B54] tabular-nums">
-                    {activeSlot && isSelectedSlotAvailable
-                      ? `${activeSlot.dateLabel}, ${activeSlot.startTime}`
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      activeSlot && isSelectedSlotAvailable
+                        ? 'text-[#0F6B54]'
+                        : activeSlot
+                          ? 'text-[#A61B1B]'
+                          : 'text-[#52665E]'
+                    }`}
+                  >
+                    {activeSlot
+                      ? `${activeSlot.dateLabel}, ${activeSlot.startTime}${
+                          isSelectedSlotAvailable ? '' : ' (perlu diperbarui)'
+                        }`
                       : 'Belum dipilih'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#52665E]">Jam server saat ini</span>
+                  <span className="font-mono text-xs font-semibold text-[#12211B] tabular-nums">
+                    {serverTime.timeLabel}
                   </span>
                 </div>
                 <div className="flex items-center justify-between pt-1">
@@ -281,12 +386,15 @@ export function CustomerCartView({
               >
                 Konfirmasi pesanan
               </button>
+              <p className="mt-2.5 text-center text-xs text-[#52665E]">
+                Nomor order unik harian (001, 002, ...) dibuat otomatis saat dikonfirmasi.
+              </p>
             </div>
           </aside>
         </div>
       )}
 
-      {/* Mobile Sticky Bottom Checkout Bar matching Concept Page 3 */}
+      {/* Mobile Sticky Bottom Checkout Bar */}
       {detailedItems.length > 0 && (
         <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2EAE5] px-4 py-3.5">
           <div className="flex items-center justify-between mb-3">

@@ -6,6 +6,7 @@ import {
   calculateCartTotal,
   formatRupiah,
 } from '../../domain/cafeLogic';
+import { DEFAULT_CUSTOMER_ORDER_ID } from '../../domain/seedData';
 
 interface CustomerMenuViewProps {
   onOpenCart: () => void;
@@ -46,7 +47,7 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
         o.status !== 'Dibatalkan' &&
         ((email && o.customerEmail.toLowerCase() === email) ||
           o.id === activeCustomerOrderId ||
-          o.id === 'order-a')
+          o.id === DEFAULT_CUSTOMER_ORDER_ID)
     ).length;
   }, [state.orders, currentUser, activeCustomerOrderId]);
 

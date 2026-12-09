@@ -1,15 +1,26 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  addDaysToDateKey,
   addItemToCart,
   buildOrderFromCart,
   canCancelOrder,
+  DEFAULT_MIN_LEAD_MINUTES,
   deriveDisplayNameFromEmail,
+  getLiveServerSnapshot,
+  isValidSlotInterval,
   resolveRoleFromEmail,
+  sortPickupSlots,
   transitionOrderStatus,
   updateCartItemQuantity,
   validateAuthInput,
+  type ServerTimeSnapshot,
 } from '../domain/cafeLogic';
-import { createInitialCafeState, DEMO_ACCOUNTS } from '../domain/seedData';
+import {
+  createInitialCafeState,
+  DEFAULT_CUSTOMER_ORDER_ID,
+  DEFAULT_SERVER_START_MINUTES,
+  DEMO_ACCOUNTS,
+} from '../domain/seedData';
 import type {
   AuthUser,
   CafeState,
@@ -20,7 +31,7 @@ import type {
   UserRole,
 } from '../domain/types';
 
-const STORAGE_KEY = 'educafe_itpln_state_v1';
+const STORAGE_KEY = 'educafe_itpln_state_v2';
 const USER_STORAGE_KEY = 'educafe_itpln_user_v1';
 const CART_STORAGE_KEY = 'educafe_itpln_cart_v1';
 
@@ -31,6 +42,7 @@ const DEFAULT_DEMO_CART: CartItem[] = [
 
 interface CafeContextValue {
   state: CafeState;
+  serverTime: ServerTimeSnapshot;
   currentUser: AuthUser | null;
   cart: CartItem[];
   activeCustomerOrderId: string | null;
@@ -50,6 +62,7 @@ interface CafeContextValue {
   placeOrder: (slotId: string) => { order?: Order; error?: string };
   cancelCustomerOrder: (orderId: string) => void;
   adminProcessOrder: (orderId: string) => void;
+  adminMarkReady: (orderId: string) => void;
   adminCompleteOrder: (orderId: string) => void;
   baristaMarkReady: (orderId: string) => void;
   addCategory: (categoryName: string) => { error?: string };
@@ -72,25 +85,46 @@ interface CafeContextValue {
     id: string,
     input: { dateLabel: string; startTime: string; capacity: number }
   ) => { error?: string };
+  updateMinLeadMinutes: (minutes: number) => { error?: string };
+  setSimulatedServerTime: (minutes: number) => void;
+  advanceSimulatedServerMinutes: (deltaMinutes: number) => void;
+  simulateNextDay: () => void;
   resetDemoData: () => void;
 }
 
 const CafeContext = createContext<CafeContextValue | null>(null);
+
+function isValidPersistedState(parsed: unknown): parsed is CafeState {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const candidate = parsed as Partial<CafeState>;
+  return (
+    Array.isArray(candidate.menuItems) &&
+    Array.isArray(candidate.slots) &&
+    Array.isArray(candidate.orders) &&
+    Array.isArray(candidate.categories) &&
+    typeof candidate.minLeadMinutes === 'number' &&
+    typeof candidate.orderSequenceDate === 'string' &&
+    typeof candidate.dailyOrderSequence === 'number' &&
+    Boolean(
+      candidate.serverClock &&
+        typeof candidate.serverClock.date === 'string' &&
+        typeof candidate.serverClock.baseMinutes === 'number' &&
+        typeof candidate.serverClock.anchorRealMs === 'number'
+    )
+  );
+}
 
 function loadPersistedState(): CafeState {
   if (typeof window === 'undefined') return createInitialCafeState();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialCafeState();
-    const parsed = JSON.parse(raw) as CafeState;
-    if (
-      parsed &&
-      Array.isArray(parsed.menuItems) &&
-      Array.isArray(parsed.slots) &&
-      Array.isArray(parsed.orders) &&
-      Array.isArray(parsed.categories)
-    ) {
-      return parsed;
+    const parsed: unknown = JSON.parse(raw);
+    if (isValidPersistedState(parsed)) {
+      return {
+        ...parsed,
+        slots: sortPickupSlots(parsed.slots),
+      };
     }
   } catch {
     // Ignore storage read errors and fall back to deterministic seed state
@@ -140,7 +174,45 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CafeState>(loadPersistedState);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(loadInitialUser);
   const [cart, setCart] = useState<CartItem[]>(loadPersistedCart);
-  const [activeCustomerOrderId, setActiveCustomerOrderId] = useState<string | null>('order-a');
+  const [activeCustomerOrderId, setActiveCustomerOrderId] = useState<string | null>(
+    DEFAULT_CUSTOMER_ORDER_ID
+  );
+  const [clockTickMs, setClockTickMs] = useState<number>(() => Date.now());
+
+  // Tick every 10 seconds so the simulated server clock stays fresh in the UI
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setClockTickMs(Date.now());
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Cross-tab synchronization: when Admin/Barista updates an order in another tab,
+  // the Customer tab immediately reflects the new status and triggers the ready notification.
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      try {
+        const parsed: unknown = JSON.parse(event.newValue);
+        if (isValidPersistedState(parsed)) {
+          setState({
+            ...parsed,
+            slots: sortPickupSlots(parsed.slots),
+          });
+          setClockTickMs(Date.now());
+        }
+      } catch {
+        // Ignore malformed cross-tab updates
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  const serverTime = useMemo(
+    () => getLiveServerSnapshot(state.serverClock, clockTickMs),
+    [state.serverClock, clockTickMs]
+  );
 
   useEffect(() => {
     try {
@@ -252,6 +324,11 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
         return { error: 'Pilih jadwal pickup terlebih dahulu.' };
       }
       const user = currentUser ?? DEMO_ACCOUNTS.pelanggan;
+      // Always compute fresh authoritative server time right when Konfirmasi is clicked
+      const nowMs = Date.now();
+      const freshServer = getLiveServerSnapshot(state.serverClock, nowMs);
+      setClockTickMs(nowMs);
+
       const result = buildOrderFromCart({
         cart,
         menuItems: state.menuItems,
@@ -259,7 +336,12 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
         orders: state.orders,
         customerName: user.name,
         customerEmail: user.email,
-        nextOrderIndex: state.nextOrderIndex,
+        orderSequenceDate: state.orderSequenceDate,
+        dailyOrderSequence: state.dailyOrderSequence,
+        serverDate: freshServer.date,
+        serverMinutes: freshServer.minutes,
+        minLeadMinutes: state.minLeadMinutes,
+        nowMs,
       });
 
       if (result.error || !result.order) {
@@ -267,6 +349,9 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
       }
 
       const createdOrder = result.order;
+      const nextSeq = result.nextDailySequence ?? createdOrder.dailySequence;
+      const seqDate = result.sequenceDate ?? createdOrder.orderDate;
+
       setState((prev) => {
         const qtyById = new Map(createdOrder.items.map((i) => [i.menuItemId, i.quantity]));
         return {
@@ -278,7 +363,8 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
               : item;
           }),
           orders: [createdOrder, ...prev.orders],
-          nextOrderIndex: prev.nextOrderIndex + 1,
+          orderSequenceDate: seqDate,
+          dailyOrderSequence: nextSeq,
         };
       });
       setCart([]);
@@ -287,10 +373,12 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
     };
 
     const cancelCustomerOrder = (orderId: string) => {
+      const nowMs = Date.now();
       setState((prev) => {
         const target = prev.orders.find((o) => o.id === orderId);
         if (!target || !canCancelOrder(target.status)) return prev;
 
+        const freshServer = getLiveServerSnapshot(prev.serverClock, nowMs);
         const qtyById = new Map(target.items.map((i) => [i.menuItemId, i.quantity]));
         return {
           ...prev,
@@ -300,7 +388,7 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
           }),
           orders: prev.orders.map((order) =>
             order.id === orderId
-              ? transitionOrderStatus(order, 'Dibatalkan', 'Pelanggan')
+              ? transitionOrderStatus(order, 'Dibatalkan', 'Pelanggan', freshServer.timeLabel)
               : order
           ),
         };
@@ -308,37 +396,65 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
     };
 
     const adminProcessOrder = (orderId: string) => {
-      setState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((order) =>
-          order.id === orderId && order.status === 'Diterima'
-            ? transitionOrderStatus(order, 'Diproses', 'Admin')
-            : order
-        ),
-      }));
+      const nowMs = Date.now();
+      setState((prev) => {
+        const freshServer = getLiveServerSnapshot(prev.serverClock, nowMs);
+        return {
+          ...prev,
+          orders: prev.orders.map((order) =>
+            order.id === orderId && order.status === 'Diterima'
+              ? transitionOrderStatus(order, 'Diproses', 'Admin', freshServer.timeLabel)
+              : order
+          ),
+        };
+      });
+    };
+
+    const adminMarkReady = (orderId: string) => {
+      const nowMs = Date.now();
+      setState((prev) => {
+        const freshServer = getLiveServerSnapshot(prev.serverClock, nowMs);
+        return {
+          ...prev,
+          orders: prev.orders.map((order) =>
+            order.id === orderId &&
+            (order.status === 'Diterima' || order.status === 'Diproses')
+              ? transitionOrderStatus(order, 'Siap diambil', 'Admin', freshServer.timeLabel)
+              : order
+          ),
+        };
+      });
     };
 
     const adminCompleteOrder = (orderId: string) => {
-      setState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((order) =>
-          order.id === orderId && order.status === 'Siap diambil'
-            ? transitionOrderStatus(order, 'Selesai', 'Admin')
-            : order
-        ),
-      }));
+      const nowMs = Date.now();
+      setState((prev) => {
+        const freshServer = getLiveServerSnapshot(prev.serverClock, nowMs);
+        return {
+          ...prev,
+          orders: prev.orders.map((order) =>
+            order.id === orderId && order.status === 'Siap diambil'
+              ? transitionOrderStatus(order, 'Selesai', 'Admin', freshServer.timeLabel)
+              : order
+          ),
+        };
+      });
     };
 
     const baristaMarkReady = (orderId: string) => {
-      setState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((order) =>
-          order.id === orderId &&
-          (order.status === 'Diterima' || order.status === 'Diproses')
-            ? transitionOrderStatus(order, 'Siap diambil', 'Barista')
-            : order
-        ),
-      }));
+      const nowMs = Date.now();
+      setState((prev) => {
+        const freshServer = getLiveServerSnapshot(prev.serverClock, nowMs);
+        return {
+          ...prev,
+          orders: prev.orders.map((order) =>
+            order.id === orderId &&
+            (order.status === 'Diterima' || order.status === 'Diproses')
+              ? transitionOrderStatus(order, 'Siap diambil', 'Barista', freshServer.timeLabel)
+              : order
+          ),
+        };
+      });
     };
 
     const addCategory = (categoryName: string) => {
@@ -412,9 +528,9 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
     };
 
     const addPickupSlot: CafeContextValue['addPickupSlot'] = (input) => {
-      const cleanedTime = input.startTime.trim();
-      if (!cleanedTime) {
-        return { error: 'Pilih jam mulai slot pickup.' };
+      const cleanedTime = input.startTime.trim().replace(':', '.');
+      if (!cleanedTime || !isValidSlotInterval(cleanedTime)) {
+        return { error: 'Jam slot harus kelipatan 15 menit (contoh: 12.00, 12.15, 12.30).' };
       }
       if (!Number.isFinite(input.capacity) || input.capacity < 1) {
         return { error: 'Kapasitas pesanan minimal 1.' };
@@ -434,43 +550,128 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
       };
       setState((prev) => ({
         ...prev,
-        slots: [...prev.slots, newSlot],
+        slots: sortPickupSlots([...prev.slots, newSlot]),
       }));
       return {};
     };
 
     const updatePickupSlot: CafeContextValue['updatePickupSlot'] = (id, input) => {
+      const cleanedTime = input.startTime.trim().replace(':', '.');
+      if (!cleanedTime || !isValidSlotInterval(cleanedTime)) {
+        return { error: 'Jam slot harus kelipatan 15 menit (contoh: 12.00, 12.15, 12.30).' };
+      }
       if (!Number.isFinite(input.capacity) || input.capacity < 1) {
         return { error: 'Kapasitas pesanan minimal 1.' };
       }
+      const duplicate = state.slots.some(
+        (s) => s.id !== id && s.dateLabel === input.dateLabel && s.startTime === cleanedTime
+      );
+      if (duplicate) {
+        return { error: `Slot ${input.dateLabel} pukul ${cleanedTime} sudah ada.` };
+      }
       setState((prev) => ({
         ...prev,
-        slots: prev.slots.map((slot) =>
-          slot.id === id
-            ? {
-                ...slot,
-                dateLabel: input.dateLabel,
-                startTime: input.startTime,
-                capacity: Math.round(input.capacity),
-              }
-            : slot
+        slots: sortPickupSlots(
+          prev.slots.map((slot) =>
+            slot.id === id
+              ? {
+                  ...slot,
+                  dateLabel: input.dateLabel,
+                  startTime: cleanedTime,
+                  capacity: Math.round(input.capacity),
+                }
+              : slot
+          )
         ),
       }));
       return {};
     };
 
+    const updateMinLeadMinutes: CafeContextValue['updateMinLeadMinutes'] = (minutes) => {
+      if (!Number.isFinite(minutes) || minutes < 0 || minutes > 120) {
+        return { error: 'Lama jeda minimal harus antara 0 sampai 120 menit.' };
+      }
+      const rounded = Math.round(minutes);
+      setState((prev) => ({
+        ...prev,
+        minLeadMinutes: rounded,
+      }));
+      return {};
+    };
+
+    const setSimulatedServerTime = (minutes: number) => {
+      const nowMs = Date.now();
+      const clamped = Math.max(0, Math.min(1439, Math.round(minutes)));
+      setState((prev) => {
+        const current = getLiveServerSnapshot(prev.serverClock, nowMs);
+        return {
+          ...prev,
+          serverClock: {
+            date: current.date,
+            baseMinutes: clamped,
+            anchorRealMs: nowMs,
+          },
+        };
+      });
+      setClockTickMs(nowMs);
+    };
+
+    const advanceSimulatedServerMinutes = (deltaMinutes: number) => {
+      const nowMs = Date.now();
+      setState((prev) => {
+        const current = getLiveServerSnapshot(prev.serverClock, nowMs);
+        const rawNext = current.minutes + Math.round(deltaMinutes);
+        const dayShift = Math.floor(rawNext / 1440);
+        const nextMinutes = ((rawNext % 1440) + 1440) % 1440;
+        const nextDate =
+          dayShift === 0 ? current.date : addDaysToDateKey(current.date, dayShift);
+        return {
+          ...prev,
+          serverClock: {
+            date: nextDate,
+            baseMinutes: nextMinutes,
+            anchorRealMs: nowMs,
+          },
+        };
+      });
+      setClockTickMs(nowMs);
+    };
+
+    const simulateNextDay = () => {
+      const nowMs = Date.now();
+      setState((prev) => {
+        const current = getLiveServerSnapshot(prev.serverClock, nowMs);
+        const nextDate = addDaysToDateKey(current.date, 1);
+        return {
+          ...prev,
+          serverClock: {
+            date: nextDate,
+            baseMinutes: DEFAULT_SERVER_START_MINUTES,
+            anchorRealMs: nowMs,
+          },
+        };
+      });
+      setClockTickMs(nowMs);
+    };
+
     const resetDemoData = () => {
-      const fresh = createInitialCafeState();
+      const nowMs = Date.now();
+      const fresh = createInitialCafeState(nowMs);
       setState(fresh);
+      setClockTickMs(nowMs);
       setCart([
         { menuItemId: 'menu-kopi-susu', quantity: 1 },
         { menuItemId: 'menu-teh-tarik', quantity: 1 },
       ]);
-      setActiveCustomerOrderId('order-a');
+      setActiveCustomerOrderId(DEFAULT_CUSTOMER_ORDER_ID);
     };
 
     return {
-      state,
+      state: {
+        ...state,
+        minLeadMinutes: state.minLeadMinutes ?? DEFAULT_MIN_LEAD_MINUTES,
+      },
+      serverTime,
       currentUser,
       cart,
       activeCustomerOrderId,
@@ -485,6 +686,7 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
       placeOrder,
       cancelCustomerOrder,
       adminProcessOrder,
+      adminMarkReady,
       adminCompleteOrder,
       baristaMarkReady,
       addCategory,
@@ -492,9 +694,13 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
       updateMenuItem,
       addPickupSlot,
       updatePickupSlot,
+      updateMinLeadMinutes,
+      setSimulatedServerTime,
+      advanceSimulatedServerMinutes,
+      simulateNextDay,
       resetDemoData,
     };
-  }, [state, currentUser, cart, activeCustomerOrderId]);
+  }, [state, serverTime, currentUser, cart, activeCustomerOrderId]);
 
   return <CafeContext.Provider value={value}>{children}</CafeContext.Provider>;
 }

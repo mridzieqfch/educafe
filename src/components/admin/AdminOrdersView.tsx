@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { Clock, Sparkles } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
-import { formatRupiah, summarizeOrderItems } from '../../domain/cafeLogic';
+import {
+  canPickUpEarlyNow,
+  formatRupiah,
+  summarizeOrderItems,
+} from '../../domain/cafeLogic';
 import type { OrderStatus } from '../../domain/types';
 
 type OrderFilter = 'Semua' | 'Diterima' | 'Diproses' | 'Siap diambil';
@@ -28,7 +33,13 @@ function statusStyle(status: OrderStatus): string {
 }
 
 export function AdminOrdersView() {
-  const { state, adminProcessOrder, adminCompleteOrder } = useCafe();
+  const {
+    state,
+    serverTime,
+    adminProcessOrder,
+    adminMarkReady,
+    adminCompleteOrder,
+  } = useCafe();
   const [filter, setFilter] = useState<OrderFilter>('Semua');
   const [selectedOrderId, setSelectedOrderId] = useState<string>(
     state.orders[0]?.id ?? ''
@@ -52,9 +63,15 @@ export function AdminOrdersView() {
     <div className="space-y-6">
       {/* Header + Filter Controls matching Concept Page 5 */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#141E30]">
-          Pesanan masuk
-        </h1>
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#141E30]">
+            Pesanan masuk
+          </h1>
+          <p className="mt-1 text-xs font-mono text-[#5B6B82] inline-flex items-center gap-1.5 tabular-nums">
+            <Clock className="w-3.5 h-3.5 text-[#294D9E]" aria-hidden="true" />
+            Jam server {serverTime.timeLabel} · {serverTime.date}
+          </p>
+        </div>
 
         <div
           role="tablist"
@@ -110,7 +127,8 @@ export function AdminOrdersView() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#E8EEF6] text-xs font-semibold text-[#5B6B82]">
-                    <th className="py-3.5 px-5">Pesanan</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">No. Order</th>
+                    <th className="py-3.5 px-4">Pesanan</th>
                     <th className="py-3.5 px-4 whitespace-nowrap">Slot</th>
                     <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
                     <th className="py-3.5 px-5 text-right whitespace-nowrap">Aksi</th>
@@ -119,6 +137,8 @@ export function AdminOrdersView() {
                 <tbody className="divide-y divide-[#EDF1F7]">
                   {filteredOrders.map((order) => {
                     const isSelected = selectedOrder?.id === order.id;
+                    const readyEarly = canPickUpEarlyNow(order, serverTime.minutes);
+
                     return (
                       <tr
                         key={order.id}
@@ -127,27 +147,46 @@ export function AdminOrdersView() {
                           isSelected ? 'bg-[#F5F8FE]' : 'hover:bg-[#F9FBFE]'
                         }`}
                       >
-                        <td className="py-4 px-5">
+                        <td className="py-4 px-5 whitespace-nowrap">
+                          <span className="inline-flex items-center justify-center min-w-[56px] px-2.5 py-1.5 rounded-xl bg-[#EEF3FC] border border-[#D4E0F7] font-mono text-base font-extrabold text-[#1E3A8A] tabular-nums">
+                            {order.code}
+                          </span>
+                        </td>
+
+                        <td className="py-4 px-4">
                           <div className="font-bold text-[15px] text-[#141E30]">
-                            Pesanan {order.code}
+                            {order.customerName}
                           </div>
-                          <div className="mt-0.5 text-sm text-[#5B6B82] truncate max-w-[260px]">
+                          <div className="mt-0.5 text-sm text-[#5B6B82] truncate max-w-[230px]">
                             {summarizeOrderItems(order)}
                           </div>
                         </td>
 
                         <td className="py-4 px-4 text-[15px] font-bold text-[#141E30] tabular-nums whitespace-nowrap">
-                          {order.slotTime}
+                          <div>{order.slotTime}</div>
+                          {order.slotDateLabel !== 'Hari ini' && (
+                            <div className="text-[11px] font-medium text-[#5B6B82]">
+                              {order.slotDateLabel}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-4 px-4 whitespace-nowrap">
-                          <span
-                            className={`inline-block px-2.5 py-1 rounded-md text-xs font-semibold ${statusStyle(
-                              order.status
-                            )}`}
-                          >
-                            {order.status}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`inline-block px-2.5 py-1 rounded-md text-xs font-semibold ${statusStyle(
+                                order.status
+                              )}`}
+                            >
+                              {order.status}
+                            </span>
+                            {readyEarly && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9A5B06]">
+                                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                                Boleh ambil awal
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         <td
@@ -157,7 +196,7 @@ export function AdminOrdersView() {
                           {order.status === 'Diterima' ? (
                             <button
                               type="button"
-                              aria-label={`Proses Pesanan ${order.code}`}
+                              aria-label={`Proses Pesanan No. ${order.code}`}
                               onClick={() => {
                                 adminProcessOrder(order.id);
                                 setSelectedOrderId(order.id);
@@ -166,10 +205,22 @@ export function AdminOrdersView() {
                             >
                               Proses
                             </button>
+                          ) : order.status === 'Diproses' ? (
+                            <button
+                              type="button"
+                              aria-label={`Tandai Pesanan No. ${order.code} siap diambil`}
+                              onClick={() => {
+                                adminMarkReady(order.id);
+                                setSelectedOrderId(order.id);
+                              }}
+                              className="min-h-[40px] px-4 rounded-xl bg-[#0E6A4C] hover:bg-[#0A533B] text-white text-sm font-semibold transition-colors whitespace-nowrap focus-ring-admin"
+                            >
+                              Siap diambil
+                            </button>
                           ) : order.status === 'Siap diambil' ? (
                             <button
                               type="button"
-                              aria-label={`Selesaikan Pesanan ${order.code}`}
+                              aria-label={`Selesaikan Pesanan No. ${order.code}`}
                               onClick={() => {
                                 adminCompleteOrder(order.id);
                                 setSelectedOrderId(order.id);
@@ -181,7 +232,7 @@ export function AdminOrdersView() {
                           ) : (
                             <button
                               type="button"
-                              aria-label={`Lihat riwayat Pesanan ${order.code}`}
+                              aria-label={`Lihat riwayat Pesanan No. ${order.code}`}
                               onClick={() => setSelectedOrderId(order.id)}
                               className="min-h-[40px] px-4 rounded-xl bg-white border border-[#D4DFEE] hover:border-[#294D9E] hover:text-[#294D9E] text-[#1E2B42] text-sm font-semibold transition-colors whitespace-nowrap focus-ring-admin"
                             >
@@ -203,15 +254,29 @@ export function AdminOrdersView() {
           {selectedOrder ? (
             <>
               <div className="pb-4 border-b border-[#EDF1F7]">
-                <h2 className="text-base font-bold text-[#141E30]">
-                  Riwayat status {selectedOrder.code}
-                </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-[#141E30]">
+                    Order{' '}
+                    <span className="font-mono text-[#224391] tabular-nums">
+                      #{selectedOrder.code}
+                    </span>
+                  </h2>
+                  <span className="text-xs font-mono text-[#5B6B82] tabular-nums">
+                    {selectedOrder.orderDate}
+                  </span>
+                </div>
                 <p className="mt-1 text-xs text-[#5B6B82]">
                   {selectedOrder.customerName} · Slot {selectedOrder.slotTime} ·{' '}
                   <span className="font-semibold text-[#141E30] tabular-nums">
                     {formatRupiah(selectedOrder.total)}
                   </span>
                 </p>
+
+                {canPickUpEarlyNow(selectedOrder, serverTime.minutes) && (
+                  <div className="mt-3 rounded-xl bg-[#FEF9EC] border border-[#F6DF9F] px-3 py-2 text-xs font-semibold text-[#854D0E]">
+                    Siap sebelum jam slot ({selectedOrder.slotTime}) — pelanggan boleh mengambilnya sekarang.
+                  </div>
+                )}
               </div>
 
               <ul className="mt-4 space-y-3">
@@ -252,7 +317,7 @@ export function AdminOrdersView() {
               </div>
 
               <p className="mt-5 pt-4 border-t border-[#EDF1F7] text-xs text-[#64748B] leading-relaxed">
-                Setiap perubahan tersimpan dengan waktu dan petugasnya.
+                Setiap perubahan status dicatat memakai jam server dan petugasnya. Menandai <strong className="text-[#141E30]">Siap diambil</strong> otomatis memunculkan notifikasi di web pelanggan.
               </p>
             </>
           ) : (

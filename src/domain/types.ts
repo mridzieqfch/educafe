@@ -25,12 +25,12 @@ export interface MenuItem {
 export interface PickupSlot {
   id: string;
   dateLabel: string; // e.g., "Hari ini", "Besok"
-  startTime: string; // e.g., "12.00", "12.15"
+  startTime: string; // 15-minute interval, e.g., "12.00", "12.15"
   capacity: number;
   /**
    * Baseline bookings from other campus orders outside the visible sample list
-   * so seeded occupancy matches the concept tables (e.g. 4 dari 8, 6 dari 8, 8 dari 8, 2 dari 8)
-   * while still reacting accurately to new or cancelled orders.
+   * so seeded occupancy matches realistic cafe load while still reacting
+   * accurately to new or cancelled orders.
    */
   baseBookings: number;
 }
@@ -50,7 +50,12 @@ export interface OrderStatusHistoryEntry {
 
 export interface Order {
   id: string;
-  code: string; // e.g., "[A]", "[B]", "[C]", "[D]", "[E]"
+  /** Easy-to-read daily order number, e.g. "001", resetting to "001" every day. */
+  code: string;
+  /** YYYY-MM-DD server date when the order was created. */
+  orderDate: string;
+  /** Numeric daily sequence starting at 1 each day. */
+  dailySequence: number;
   customerName: string;
   customerEmail: string;
   slotId: string;
@@ -68,10 +73,30 @@ export interface CartItem {
   quantity: number;
 }
 
+/**
+ * Simulated authoritative server clock used for slot lead-time validation,
+ * order timestamps, and daily order-number resets.
+ */
+export interface ServerClockConfig {
+  /** YYYY-MM-DD date on the server. */
+  date: string;
+  /** Base minutes from midnight (0..1439) at anchorRealMs. */
+  baseMinutes: number;
+  /** Real epoch ms when baseMinutes was set, so time advances smoothly. */
+  anchorRealMs: number;
+}
+
 export interface CafeState {
   categories: string[];
   menuItems: MenuItem[];
   slots: PickupSlot[];
   orders: Order[];
-  nextOrderIndex: number;
+  /** Minimum lead time in minutes between order creation and earliest pickup slot (default 15). */
+  minLeadMinutes: number;
+  /** Server date (YYYY-MM-DD) for which dailyOrderSequence applies. */
+  orderSequenceDate: string;
+  /** Last issued daily sequence number for orderSequenceDate. */
+  dailyOrderSequence: number;
+  /** Authoritative simulated server clock. */
+  serverClock: ServerClockConfig;
 }

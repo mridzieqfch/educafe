@@ -5,8 +5,12 @@ import type {
   OrderLineItem,
   OrderStatus,
   PickupSlot,
+  ServerClockConfig,
   UserRole,
 } from './types';
+
+export const SLOT_INTERVAL_MINUTES = 15;
+export const DEFAULT_MIN_LEAD_MINUTES = 15;
 
 export function formatRupiah(amount: number): string {
   const formatted = Math.max(0, Math.round(amount))
@@ -15,17 +19,91 @@ export function formatRupiah(amount: number): string {
   return `Rp ${formatted}`;
 }
 
+export function formatMinutesAsTime(totalMinutes: number): string {
+  const normalized = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  const hours = Math.floor(normalized / 60);
+  const mins = normalized % 60;
+  return `${String(hours).padStart(2, '0')}.${String(mins).padStart(2, '0')}`;
+}
+
 export function formatTimeStamp(date: Date = new Date()): string {
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
   return `${hours}.${minutes}`;
 }
 
-export function generateOrderCode(index: number): string {
-  if (index < 26) {
-    return `[${String.fromCharCode(65 + index)}]`;
+export function formatDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function addDaysToDateKey(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split('-').map((n) => Number.parseInt(n, 10));
+  const base = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+  base.setUTCDate(base.getUTCDate() + days);
+  const year = base.getUTCFullYear();
+  const month = String(base.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(base.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export interface ServerTimeSnapshot {
+  date: string;
+  minutes: number;
+  timeLabel: string;
+}
+
+/**
+ * Computes current authoritative server time from ServerClockConfig.
+ * Uses server clock anchor rather than trusting device time directly.
+ */
+export function getLiveServerSnapshot(
+  clock: ServerClockConfig,
+  nowMs: number = Date.now()
+): ServerTimeSnapshot {
+  const elapsedMinutes = Math.max(0, Math.floor((nowMs - clock.anchorRealMs) / 60_000));
+  const rawMinutes = clock.baseMinutes + elapsedMinutes;
+  const dayOffset = Math.floor(rawMinutes / 1440);
+  const minutes = ((rawMinutes % 1440) + 1440) % 1440;
+  const date = dayOffset === 0 ? clock.date : addDaysToDateKey(clock.date, dayOffset);
+  return {
+    date,
+    minutes,
+    timeLabel: formatMinutesAsTime(minutes),
+  };
+}
+
+/**
+ * Formats a daily order sequence number into a clean, readable order number:
+ * 1 -> "001", 2 -> "002", ..., 999 -> "999", 1000 -> "1000".
+ */
+export function formatOrderNumber(sequence: number): string {
+  const safeSeq = Math.max(1, Math.floor(sequence));
+  return String(safeSeq).padStart(3, '0');
+}
+
+/**
+ * Returns the next unique order sequence for the given server date.
+ * Automatically resets to 1 ("001") whenever the server date changes to a new day.
+ */
+export function getNextDailyOrderSequence(params: {
+  orders: Order[];
+  orderSequenceDate: string;
+  dailyOrderSequence: number;
+  serverDate: string;
+}): number {
+  const { orders, orderSequenceDate, dailyOrderSequence, serverDate } = params;
+  const maxExistingForDate = orders.reduce((max, order) => {
+    if (order.orderDate !== serverDate) return max;
+    return Math.max(max, order.dailySequence || 0);
+  }, 0);
+
+  if (orderSequenceDate !== serverDate) {
+    return maxExistingForDate + 1;
   }
-  return `[#${index + 1}]`;
+  return Math.max(dailyOrderSequence, maxExistingForDate) + 1;
 }
 
 export function parseSlotMinutes(startTime: string): number {
@@ -34,6 +112,61 @@ export function parseSlotMinutes(startTime: string): number {
   const hours = Number.parseInt(hStr || '0', 10);
   const mins = Number.parseInt(mStr || '0', 10);
   return (Number.isNaN(hours) ? 0 : hours) * 60 + (Number.isNaN(mins) ? 0 : mins);
+}
+
+export function isValidSlotInterval(
+  startTime: string,
+  intervalMinutes: number = SLOT_INTERVAL_MINUTES
+): boolean {
+  const match = /^(\d{2})[.:](\d{2})$/.exec(startTime.trim());
+  if (!match) return false;
+  const hours = Number.parseInt(match[1], 10);
+  const mins = Number.parseInt(match[2], 10);
+  if (hours < 0 || hours > 23 || mins < 0 || mins > 59) return false;
+  return mins % intervalMinutes === 0;
+}
+
+export function generateQuarterHourTimeOptions(
+  startHour: number = 8,
+  endHour: number = 17
+): string[] {
+  const options: string[] = [];
+  for (let h = startHour; h <= endHour; h++) {
+    for (let m = 0; m < 60; m += SLOT_INTERVAL_MINUTES) {
+      if (h === endHour && m > 0) break;
+      options.push(`${String(h).padStart(2, '0')}.${String(m).padStart(2, '0')}`);
+    }
+  }
+  return options;
+}
+
+/**
+ * Computes the earliest 15-minute slot boundary >= (serverMinutes + minLeadMinutes).
+ * Examples (minLeadMinutes = 15):
+ * - 12.00 + 15m = 12.15 -> earliest slot 12.15
+ * - 12.10 + 15m = 12.25 -> earliest slot 12.30 (since 12.25 is not a 15-min slot)
+ */
+export function getEarliestPickupSlotMinutes(
+  serverMinutes: number,
+  minLeadMinutes: number,
+  intervalMinutes: number = SLOT_INTERVAL_MINUTES
+): number {
+  const safeLead = Math.max(0, Math.round(minLeadMinutes));
+  const minRequired = serverMinutes + safeLead;
+  return Math.ceil(minRequired / intervalMinutes) * intervalMinutes;
+}
+
+export function sortPickupSlots(slots: PickupSlot[]): PickupSlot[] {
+  const dateRank = (label: string): number => {
+    if (label === 'Hari ini') return 0;
+    if (label === 'Besok') return 1;
+    return 2;
+  };
+  return [...slots].sort((a, b) => {
+    const rankDiff = dateRank(a.dateLabel) - dateRank(b.dateLabel);
+    if (rankDiff !== 0) return rankDiff;
+    return parseSlotMinutes(a.startTime) - parseSlotMinutes(b.startTime);
+  });
 }
 
 /**
@@ -53,6 +186,85 @@ export function getSlotRemaining(slot: PickupSlot, orders: Order[]): number {
 
 export function isSlotFull(slot: PickupSlot, orders: Order[]): boolean {
   return getSlotRemaining(slot, orders) <= 0;
+}
+
+export interface SlotAvailability {
+  used: number;
+  remaining: number;
+  isFull: boolean;
+  isPast: boolean;
+  isTooSoon: boolean;
+  isSelectable: boolean;
+  reason?: 'past' | 'too_soon' | 'full';
+  earliestSlotMinutes: number;
+  earliestSlotTime: string;
+}
+
+export function getSlotAvailability(
+  slot: PickupSlot,
+  orders: Order[],
+  serverMinutes: number,
+  minLeadMinutes: number
+): SlotAvailability {
+  const used = getSlotUsedCount(slot, orders);
+  const remaining = Math.max(0, slot.capacity - used);
+  const full = remaining <= 0;
+  const earliestSlotMinutes = getEarliestPickupSlotMinutes(serverMinutes, minLeadMinutes);
+  const earliestSlotTime = formatMinutesAsTime(earliestSlotMinutes);
+
+  const isToday = slot.dateLabel === 'Hari ini';
+  const slotMinutes = parseSlotMinutes(slot.startTime);
+  const isPast = isToday && slotMinutes < serverMinutes;
+  const isTooSoon =
+    isToday &&
+    !isPast &&
+    (earliestSlotMinutes >= 1440 || slotMinutes < earliestSlotMinutes);
+
+  let reason: SlotAvailability['reason'];
+  if (isPast) reason = 'past';
+  else if (isTooSoon) reason = 'too_soon';
+  else if (full) reason = 'full';
+
+  return {
+    used,
+    remaining,
+    isFull: full,
+    isPast,
+    isTooSoon,
+    isSelectable: !isPast && !isTooSoon && !full,
+    reason,
+    earliestSlotMinutes,
+    earliestSlotTime,
+  };
+}
+
+/**
+ * Returns true if the current server time is still earlier than the order's scheduled slot.
+ */
+export function isBeforeScheduledSlot(order: Order, serverMinutes: number): boolean {
+  if (order.slotDateLabel !== 'Hari ini') return true;
+  return serverMinutes < parseSlotMinutes(order.slotTime);
+}
+
+/**
+ * Returns true if the order was marked 'Siap diambil' prior to its scheduled pickup slot.
+ */
+export function wasMarkedReadyEarly(order: Order): boolean {
+  const readyEntry = [...order.history]
+    .reverse()
+    .find((entry) => entry.status === 'Siap diambil');
+  if (!readyEntry) return false;
+  if (order.slotDateLabel !== 'Hari ini') return true;
+  return parseSlotMinutes(readyEntry.time) < parseSlotMinutes(order.slotTime);
+}
+
+/**
+ * Slot time is not mandatory for pickup: if Barista or Admin already marked the order
+ * 'Siap diambil' before the scheduled slot, the customer is allowed to pick it up immediately.
+ */
+export function canPickUpEarlyNow(order: Order, serverMinutes: number): boolean {
+  if (order.status !== 'Siap diambil') return false;
+  return isBeforeScheduledSlot(order, serverMinutes) || wasMarkedReadyEarly(order);
 }
 
 export function calculateCartTotal(cart: CartItem[], menuItems: MenuItem[]): number {
@@ -113,9 +325,18 @@ export function buildOrderFromCart(params: {
   orders: Order[];
   customerName: string;
   customerEmail: string;
-  nextOrderIndex: number;
-  timeStamp?: string;
-}): { order?: Order; error?: string } {
+  orderSequenceDate: string;
+  dailyOrderSequence: number;
+  serverDate: string;
+  serverMinutes: number;
+  minLeadMinutes: number;
+  nowMs?: number;
+}): {
+  order?: Order;
+  nextDailySequence?: number;
+  sequenceDate?: string;
+  error?: string;
+} {
   const {
     cart,
     menuItems,
@@ -123,15 +344,40 @@ export function buildOrderFromCart(params: {
     orders,
     customerName,
     customerEmail,
-    nextOrderIndex,
-    timeStamp = formatTimeStamp(),
+    orderSequenceDate,
+    dailyOrderSequence,
+    serverDate,
+    serverMinutes,
+    minLeadMinutes,
+    nowMs = Date.now(),
   } = params;
 
   if (cart.length === 0) {
     return { error: 'Keranjang masih kosong.' };
   }
 
-  if (isSlotFull(slot, orders)) {
+  // Re-validate pickup slot against authoritative server clock at confirmation time
+  const availability = getSlotAvailability(slot, orders, serverMinutes, minLeadMinutes);
+  const serverTimeLabel = formatMinutesAsTime(serverMinutes);
+
+  if (availability.isPast) {
+    return {
+      error: `Slot pukul ${slot.startTime} sudah lewat menurut jam server (${serverTimeLabel}). Pilih slot mulai pukul ${availability.earliestSlotTime}.`,
+    };
+  }
+
+  if (availability.isTooSoon) {
+    if (availability.earliestSlotMinutes >= 1440) {
+      return {
+        error: `Menurut jam server (${serverTimeLabel}), jadwal hari ini sudah tidak memenuhi jeda minimal ${minLeadMinutes} menit. Pilih slot untuk Besok.`,
+      };
+    }
+    return {
+      error: `Slot pukul ${slot.startTime} tidak memenuhi jeda minimal ${minLeadMinutes} menit berdasarkan jam server (${serverTimeLabel}). Pilih slot paling cepat pukul ${availability.earliestSlotTime}.`,
+    };
+  }
+
+  if (availability.isFull) {
     return { error: `Slot pukul ${slot.startTime} sudah penuh. Pilih slot lain.` };
   }
 
@@ -159,11 +405,19 @@ export function buildOrderFromCart(params: {
   }
 
   const total = lineItems.reduce((sum, line) => sum + line.price * line.quantity, 0);
-  const code = generateOrderCode(nextOrderIndex);
+  const dailySequence = getNextDailyOrderSequence({
+    orders,
+    orderSequenceDate,
+    dailyOrderSequence,
+    serverDate,
+  });
+  const code = formatOrderNumber(dailySequence);
 
   const order: Order = {
-    id: `order-${Date.now()}-${nextOrderIndex}`,
+    id: `order-${serverDate}-${code}-${nowMs}`,
     code,
+    orderDate: serverDate,
+    dailySequence,
     customerName,
     customerEmail,
     slotId: slot.id,
@@ -172,11 +426,15 @@ export function buildOrderFromCart(params: {
     items: lineItems,
     total,
     status: 'Diterima',
-    history: [{ status: 'Diterima', time: timeStamp, actor: 'Sistem' }],
-    createdAt: Date.now(),
+    history: [{ status: 'Diterima', time: serverTimeLabel, actor: 'Sistem' }],
+    createdAt: nowMs,
   };
 
-  return { order };
+  return {
+    order,
+    nextDailySequence: dailySequence,
+    sequenceDate: serverDate,
+  };
 }
 
 export function transitionOrderStatus(
