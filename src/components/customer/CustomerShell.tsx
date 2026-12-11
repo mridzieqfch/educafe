@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, Coffee } from 'lucide-react';
+import { BellRing, Coffee, PauseCircle } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
 import { calculateCartItemCount, canPickUpEarlyNow } from '../../domain/cafeLogic';
 import { DEFAULT_CUSTOMER_ORDER_ID } from '../../domain/seedData';
@@ -101,7 +101,7 @@ export function CustomerShell() {
               }`}
             >
               <span>
-                Status pesanan{customerActiveCount > 0 ? ` (${customerActiveCount})` : ''}
+                Pesanan saya{customerActiveCount > 0 ? ` (${customerActiveCount})` : ''}
               </span>
               {readyCustomerOrders.length > 0 && (
                 <span
@@ -116,6 +116,21 @@ export function CustomerShell() {
           <RoleMenuButton variant="pelanggan" />
         </div>
       </header>
+
+      {/* Store Temporarily Closed Banner */}
+      {!state.storeStatus.isOpen && (
+        <div
+          role="status"
+          className="bg-[#FEF3C7] border-b border-[#FCD34D] text-[#78350F]"
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
+            <PauseCircle className="w-4 h-4 shrink-0 text-[#B45309]" aria-hidden="true" />
+            <span>
+              Pemesanan online dijeda sementara: {state.storeStatus.closedMessage}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* In-web Ready Notification Banner when browsing Menu or Cart */}
       {primaryReadyOrder && page !== 'status' && (
@@ -144,8 +159,8 @@ export function CustomerShell() {
                 </p>
                 <p className="text-xs text-[#D1FAE5] mt-0.5">
                   {canPickUpEarlyNow(primaryReadyOrder, serverTime.minutes)
-                    ? `Siap lebih awal dari slot ${primaryReadyOrder.slotTime} — boleh langsung diambil sekarang.`
-                    : `Tunjukkan Nomor Order ${primaryReadyOrder.code} saat mengambil di counter EduCafe.`}
+                    ? `Siap lebih awal dari slot ${primaryReadyOrder.slotTime} — boleh langsung diambil sekarang (PIN ${primaryReadyOrder.pickupPin}).`
+                    : `Tunjukkan Nomor Order ${primaryReadyOrder.code} · PIN ${primaryReadyOrder.pickupPin} di counter EduCafe.`}
                 </p>
               </div>
             </div>
@@ -158,7 +173,7 @@ export function CustomerShell() {
               }}
               className="h-9 px-4 rounded-xl bg-white hover:bg-[#ECFDF5] text-[#0B5643] text-xs font-bold whitespace-nowrap shrink-0 transition-colors focus-ring-green"
             >
-              Lihat status pesanan
+              Lihat tiket pickup
             </button>
           </div>
         </div>
@@ -178,7 +193,10 @@ export function CustomerShell() {
           />
         )}
         {page === 'status' && (
-          <CustomerOrderStatusView onBack={() => setPage('menu')} />
+          <CustomerOrderStatusView
+            onBack={() => setPage('menu')}
+            onOpenCart={() => setPage('cart')}
+          />
         )}
       </main>
     </div>

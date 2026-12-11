@@ -1,26 +1,74 @@
-import { DEFAULT_MIN_LEAD_MINUTES, formatDateKey } from './cafeLogic';
-import type { AuthUser, CafeState, MenuItem, Order, PickupSlot } from './types';
+import {
+  buildCartItemKey,
+  DEFAULT_MIN_LEAD_MINUTES,
+  formatDateKey,
+  generatePickupPin,
+} from './cafeLogic';
+import type {
+  AuthUser,
+  CafeState,
+  CartItem,
+  MenuItem,
+  Order,
+  PickupSlot,
+  RegisteredAccount,
+  Voucher,
+} from './types';
 
 export const DEFAULT_CUSTOMER_ORDER_ID = 'order-004';
 export const DEFAULT_SERVER_START_MINUTES = 12 * 60; // 12.00 WIB
+export const DEMO_PASSWORD = 'educafe123';
 
 export const DEMO_ACCOUNTS: Record<'pelanggan' | 'admin' | 'barista', AuthUser> = {
   pelanggan: {
     name: 'Raka Pratama',
     email: 'raka.pratama@itpln.ac.id',
     role: 'pelanggan',
+    unitOrNim: '202331042 · Teknik Informatika',
   },
   admin: {
     name: 'Siti Rahma',
     email: 'admin@itpln.ac.id',
     role: 'admin',
+    unitOrNim: 'Pengelola EduCafe ITPLN',
   },
   barista: {
     name: 'Dimas Arya',
     email: 'barista@itpln.ac.id',
     role: 'barista',
+    unitOrNim: 'Barista Shift Siang',
   },
 };
+
+export const INITIAL_ACCOUNTS: RegisteredAccount[] = [
+  {
+    id: 'acc-pelanggan-raka',
+    ...DEMO_ACCOUNTS.pelanggan,
+    password: DEMO_PASSWORD,
+    createdAt: 1700000000000,
+  },
+  {
+    id: 'acc-admin-siti',
+    ...DEMO_ACCOUNTS.admin,
+    password: DEMO_PASSWORD,
+    createdAt: 1700000000001,
+  },
+  {
+    id: 'acc-barista-dimas',
+    ...DEMO_ACCOUNTS.barista,
+    password: DEMO_PASSWORD,
+    createdAt: 1700000000002,
+  },
+  {
+    id: 'acc-pelanggan-nadia',
+    name: 'Nadia Putri',
+    email: 'nadia.putri@itpln.ac.id',
+    role: 'pelanggan',
+    unitOrNim: '202211018 · Teknik Elektro',
+    password: DEMO_PASSWORD,
+    createdAt: 1700000000003,
+  },
+];
 
 export const INITIAL_CATEGORIES: string[] = ['Kopi', 'Non-kopi', 'Makanan'];
 
@@ -32,6 +80,16 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     price: 15000,
     stock: 14,
     monogram: 'K',
+    description: 'Espresso house blend dengan susu segar dan gula aren organik.',
+    prepMinutes: 4,
+    isActive: true,
+    isBestSeller: true,
+    temperatureOptions: ['Dingin', 'Panas'],
+    sugarOptions: ['Normal', 'Less Sugar', 'No Sugar'],
+    addons: [
+      { id: 'extra-shot', name: 'Extra Shot', price: 4000 },
+      { id: 'oat-milk', name: 'Ganti Oat Milk', price: 5000 },
+    ],
   },
   {
     id: 'menu-americano',
@@ -40,6 +98,29 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     price: 12000,
     stock: 10,
     monogram: 'A',
+    description: 'Double shot arabica dengan profil rasa bersih dan seimbang.',
+    prepMinutes: 3,
+    isActive: true,
+    temperatureOptions: ['Dingin', 'Panas'],
+    sugarOptions: ['No Sugar', 'Less Sugar', 'Normal'],
+    addons: [{ id: 'extra-shot', name: 'Extra Shot', price: 4000 }],
+  },
+  {
+    id: 'menu-caramel-latte',
+    name: 'Caramel Latte',
+    category: 'Kopi',
+    price: 19000,
+    stock: 8,
+    monogram: 'C',
+    description: 'Espresso creamy dengan sirup caramel butter dan microfoam.',
+    prepMinutes: 5,
+    isActive: true,
+    temperatureOptions: ['Dingin', 'Panas'],
+    sugarOptions: ['Normal', 'Less Sugar'],
+    addons: [
+      { id: 'extra-shot', name: 'Extra Shot', price: 4000 },
+      { id: 'oat-milk', name: 'Ganti Oat Milk', price: 5000 },
+    ],
   },
   {
     id: 'menu-teh-tarik',
@@ -48,6 +129,27 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     price: 16000,
     stock: 9,
     monogram: 'T',
+    description: 'Teh hitam seduh pekat dikocok dengan susu kental manis legit.',
+    prepMinutes: 4,
+    isActive: true,
+    isBestSeller: true,
+    temperatureOptions: ['Dingin', 'Panas'],
+    sugarOptions: ['Normal', 'Less Sugar'],
+    addons: [{ id: 'jelly', name: 'Topping Cincau', price: 3000 }],
+  },
+  {
+    id: 'menu-matcha-latte',
+    name: 'Matcha Latte',
+    category: 'Non-kopi',
+    price: 18000,
+    stock: 3,
+    monogram: 'M',
+    description: 'Bubuk matcha ceremonial Jepang dengan susu segar creamy.',
+    prepMinutes: 4,
+    isActive: true,
+    temperatureOptions: ['Dingin', 'Panas'],
+    sugarOptions: ['Normal', 'Less Sugar', 'No Sugar'],
+    addons: [{ id: 'oat-milk', name: 'Ganti Oat Milk', price: 5000 }],
   },
   {
     id: 'menu-cokelat-panas',
@@ -56,6 +158,12 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     price: 18000,
     stock: 0,
     monogram: 'C',
+    description: 'Dark chocolate belgia hangat yang kaya rasa dan lembut.',
+    prepMinutes: 4,
+    isActive: true,
+    temperatureOptions: ['Panas', 'Dingin'],
+    sugarOptions: ['Normal', 'Less Sugar'],
+    addons: [],
   },
   {
     id: 'menu-roti-bakar',
@@ -64,16 +172,67 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     price: 14000,
     stock: 7,
     monogram: 'R',
+    description: 'Roti tebal panggang mentega dengan isian cokelat dan keju.',
+    prepMinutes: 6,
+    isActive: true,
+    isBestSeller: true,
+    addons: [
+      { id: 'extra-keju', name: 'Extra Keju', price: 3000 },
+      { id: 'saus-cokelat', name: 'Saus Cokelat', price: 2000 },
+    ],
+  },
+  {
+    id: 'menu-croissant',
+    name: 'Croissant Butter',
+    category: 'Makanan',
+    price: 16000,
+    stock: 5,
+    monogram: 'B',
+    description: 'Pastry berlapis renyah dipanggang hangat sebelum disajikan.',
+    prepMinutes: 5,
+    isActive: true,
+    addons: [{ id: 'selai-strawberry', name: 'Selai Stroberi', price: 2500 }],
+  },
+];
+
+export const INITIAL_VOUCHERS: Voucher[] = [
+  {
+    code: 'ITPLN10',
+    title: 'Diskon Civitas 10%',
+    description: 'Potongan 10% (maks. Rp 8.000) min. belanja Rp 20.000.',
+    type: 'percent',
+    value: 10,
+    minSubtotal: 20000,
+    maxDiscount: 8000,
+    isActive: true,
+  },
+  {
+    code: 'PAGI5K',
+    title: 'Hemat Rp 5.000',
+    description: 'Potongan langsung Rp 5.000 untuk transaksi min. Rp 25.000.',
+    type: 'fixed',
+    value: 5000,
+    minSubtotal: 25000,
+    isActive: true,
+  },
+  {
+    code: 'NGOPI3K',
+    title: 'Promo Ngopi Rp 3.000',
+    description: 'Potongan langsung Rp 3.000 tanpa minimal belanja.',
+    type: 'fixed',
+    value: 3000,
+    minSubtotal: 0,
+    isActive: true,
   },
 ];
 
 // 15-minute pickup slots with realistic occupancy:
-// 12.00: Order 002 (active), Order 001 (Dibatalkan -> 0) => 1 active + 3 baseBookings = 4 dari 8
-// 12.15: Order 003 (active), Order 004 (active) => 2 active + 4 baseBookings = 6 dari 8 (Sisa 2)
-// 12.30: 0 active + 8 baseBookings = 8 dari 8 (Penuh)
-// 12.45: Order 005 (active) => 1 active + 1 baseBookings = 2 dari 8 (Sisa 6)
-// 13.00: 0 active + 1 baseBookings = 1 dari 8 (Sisa 7)
-// 13.15: 0 active + 0 baseBookings = 0 dari 8 (Sisa 8)
+// 12.00: Order 002 (active), Order 001 (Dibatalkan -> 0) => 1 online + 3 walk-in = 4 dari 8
+// 12.15: Order 003 (active), Order 004 (active) => 2 online + 4 walk-in = 6 dari 8 (Sisa 2)
+// 12.30: 0 online + 8 walk-in = 8 dari 8 (Penuh)
+// 12.45: Order 005 (active) => 1 online + 1 walk-in = 2 dari 8 (Sisa 6)
+// 13.00: 0 online + 1 walk-in = 1 dari 8 (Sisa 7)
+// 13.15: 0 online + 0 walk-in = 0 dari 8 (Sisa 8)
 export const INITIAL_SLOTS: PickupSlot[] = [
   {
     id: 'slot-1200',
@@ -81,6 +240,7 @@ export const INITIAL_SLOTS: PickupSlot[] = [
     startTime: '12.00',
     capacity: 8,
     baseBookings: 3,
+    isClosed: false,
   },
   {
     id: 'slot-1215',
@@ -88,6 +248,7 @@ export const INITIAL_SLOTS: PickupSlot[] = [
     startTime: '12.15',
     capacity: 8,
     baseBookings: 4,
+    isClosed: false,
   },
   {
     id: 'slot-1230',
@@ -95,6 +256,7 @@ export const INITIAL_SLOTS: PickupSlot[] = [
     startTime: '12.30',
     capacity: 8,
     baseBookings: 8,
+    isClosed: false,
   },
   {
     id: 'slot-1245',
@@ -102,6 +264,7 @@ export const INITIAL_SLOTS: PickupSlot[] = [
     startTime: '12.45',
     capacity: 8,
     baseBookings: 1,
+    isClosed: false,
   },
   {
     id: 'slot-1300',
@@ -109,6 +272,7 @@ export const INITIAL_SLOTS: PickupSlot[] = [
     startTime: '13.00',
     capacity: 8,
     baseBookings: 1,
+    isClosed: false,
   },
   {
     id: 'slot-1315',
@@ -116,6 +280,46 @@ export const INITIAL_SLOTS: PickupSlot[] = [
     startTime: '13.15',
     capacity: 8,
     baseBookings: 0,
+    isClosed: false,
+  },
+  {
+    id: 'slot-besok-0900',
+    dateLabel: 'Besok',
+    startTime: '09.00',
+    capacity: 10,
+    baseBookings: 0,
+    isClosed: false,
+  },
+];
+
+export const DEFAULT_DEMO_CART: CartItem[] = [
+  {
+    key: buildCartItemKey('menu-kopi-susu', {
+      temperature: 'Dingin',
+      sugarLevel: 'Normal',
+      addons: [],
+      note: '',
+    }),
+    menuItemId: 'menu-kopi-susu',
+    quantity: 1,
+    temperature: 'Dingin',
+    sugarLevel: 'Normal',
+    addons: [],
+    note: '',
+  },
+  {
+    key: buildCartItemKey('menu-teh-tarik', {
+      temperature: 'Dingin',
+      sugarLevel: 'Normal',
+      addons: [],
+      note: '',
+    }),
+    menuItemId: 'menu-teh-tarik',
+    quantity: 1,
+    temperature: 'Dingin',
+    sugarLevel: 'Normal',
+    addons: [],
+    note: '',
   },
 ];
 
@@ -124,57 +328,136 @@ export function createInitialOrders(todayDate: string): Order[] {
     {
       id: 'order-005',
       code: '005',
+      pickupPin: generatePickupPin(`${todayDate}-005`),
       orderDate: todayDate,
       dailySequence: 5,
+      source: 'online',
       customerName: 'Ayu Lestari',
       customerEmail: 'ayu.lestari@itpln.ac.id',
+      customerUnit: '202312019 · Sistem Informasi',
       slotId: 'slot-1245',
       slotTime: '12.45',
       slotDateLabel: 'Hari ini',
       items: [
-        { menuItemId: 'menu-teh-tarik', name: 'Teh Tarik', price: 16000, quantity: 1 },
+        {
+          lineKey: 'menu-teh-tarik|t:dingin|s:less sugar|a:|n:',
+          menuItemId: 'menu-teh-tarik',
+          name: 'Teh Tarik',
+          basePrice: 16000,
+          price: 16000,
+          quantity: 1,
+          temperature: 'Dingin',
+          sugarLevel: 'Less Sugar',
+        },
       ],
+      subtotal: 16000,
+      discount: 0,
       total: 16000,
+      paymentMethod: 'kasir',
+      paymentStatus: 'Bayar di Kasir',
       status: 'Diterima',
-      history: [{ status: 'Diterima', time: '11.59', actor: 'Sistem' }],
+      history: [
+        {
+          status: 'Diterima',
+          time: '11.59',
+          actor: 'Sistem',
+          note: 'Menunggu pembayaran tunai di kasir saat pengambilan',
+        },
+      ],
       createdAt: 1700000120000,
     },
     {
       id: DEFAULT_CUSTOMER_ORDER_ID,
       code: '004',
+      pickupPin: generatePickupPin(`${todayDate}-004`),
       orderDate: todayDate,
       dailySequence: 4,
+      source: 'online',
       customerName: 'Raka Pratama',
       customerEmail: 'raka.pratama@itpln.ac.id',
+      customerUnit: '202331042 · Teknik Informatika',
       slotId: 'slot-1215',
       slotTime: '12.15',
       slotDateLabel: 'Hari ini',
       items: [
-        { menuItemId: 'menu-kopi-susu', name: 'Kopi Susu', price: 15000, quantity: 1 },
-        { menuItemId: 'menu-teh-tarik', name: 'Teh Tarik', price: 16000, quantity: 1 },
+        {
+          lineKey: 'menu-kopi-susu|t:dingin|s:less sugar|a:|n:es sedikit',
+          menuItemId: 'menu-kopi-susu',
+          name: 'Kopi Susu',
+          basePrice: 15000,
+          price: 15000,
+          quantity: 1,
+          temperature: 'Dingin',
+          sugarLevel: 'Less Sugar',
+          note: 'Es sedikit',
+        },
+        {
+          lineKey: 'menu-teh-tarik|t:dingin|s:normal|a:|n:',
+          menuItemId: 'menu-teh-tarik',
+          name: 'Teh Tarik',
+          basePrice: 16000,
+          price: 16000,
+          quantity: 1,
+          temperature: 'Dingin',
+          sugarLevel: 'Normal',
+        },
       ],
+      subtotal: 31000,
+      discount: 0,
       total: 31000,
+      paymentMethod: 'qris',
+      paymentStatus: 'Lunas',
+      orderNote: 'Ambil pas istirahat kuliah Gedung A',
       status: 'Diterima',
-      history: [{ status: 'Diterima', time: '11.58', actor: 'Sistem' }],
+      history: [
+        {
+          status: 'Diterima',
+          time: '11.58',
+          actor: 'Sistem',
+          note: 'Pembayaran QRIS EduCafe terverifikasi',
+        },
+      ],
       createdAt: 1700000100000,
     },
     {
       id: 'order-003',
       code: '003',
+      pickupPin: generatePickupPin(`${todayDate}-003`),
       orderDate: todayDate,
       dailySequence: 3,
+      source: 'online',
       customerName: 'Nadia Putri',
       customerEmail: 'nadia.putri@itpln.ac.id',
+      customerUnit: '202211018 · Teknik Elektro',
       slotId: 'slot-1215',
       slotTime: '12.15',
       slotDateLabel: 'Hari ini',
       items: [
-        { menuItemId: 'menu-americano', name: 'Americano', price: 12000, quantity: 1 },
+        {
+          lineKey: 'menu-americano|t:dingin|s:no sugar|a:extra-shot|n:',
+          menuItemId: 'menu-americano',
+          name: 'Americano',
+          basePrice: 12000,
+          price: 16000,
+          quantity: 1,
+          temperature: 'Dingin',
+          sugarLevel: 'No Sugar',
+          addons: [{ id: 'extra-shot', name: 'Extra Shot', price: 4000 }],
+        },
       ],
-      total: 12000,
+      subtotal: 16000,
+      discount: 0,
+      total: 16000,
+      paymentMethod: 'ewallet',
+      paymentStatus: 'Lunas',
       status: 'Diproses',
       history: [
-        { status: 'Diterima', time: '11.50', actor: 'Sistem' },
+        {
+          status: 'Diterima',
+          time: '11.50',
+          actor: 'Sistem',
+          note: 'Pembayaran E-Wallet terverifikasi',
+        },
         { status: 'Diproses', time: '11.55', actor: 'Admin' },
       ],
       createdAt: 1700000080000,
@@ -182,21 +465,50 @@ export function createInitialOrders(todayDate: string): Order[] {
     {
       id: 'order-002',
       code: '002',
+      pickupPin: generatePickupPin(`${todayDate}-002`),
       orderDate: todayDate,
       dailySequence: 2,
+      source: 'online',
       customerName: 'Budi Santoso',
       customerEmail: 'budi.santoso@itpln.ac.id',
+      customerUnit: 'Dosen Teknik Mesin',
       slotId: 'slot-1200',
       slotTime: '12.00',
       slotDateLabel: 'Hari ini',
       items: [
-        { menuItemId: 'menu-roti-bakar', name: 'Roti Bakar', price: 14000, quantity: 1 },
-        { menuItemId: 'menu-kopi-susu', name: 'Kopi Susu', price: 15000, quantity: 1 },
+        {
+          lineKey: 'menu-roti-bakar|t:|s:|a:|n:',
+          menuItemId: 'menu-roti-bakar',
+          name: 'Roti Bakar',
+          basePrice: 14000,
+          price: 14000,
+          quantity: 1,
+        },
+        {
+          lineKey: 'menu-kopi-susu|t:panas|s:less sugar|a:|n:',
+          menuItemId: 'menu-kopi-susu',
+          name: 'Kopi Susu',
+          basePrice: 15000,
+          price: 15000,
+          quantity: 1,
+          temperature: 'Panas',
+          sugarLevel: 'Less Sugar',
+        },
       ],
-      total: 29000,
+      subtotal: 29000,
+      discount: 2900,
+      voucherCode: 'ITPLN10',
+      total: 26100,
+      paymentMethod: 'qris',
+      paymentStatus: 'Lunas',
       status: 'Siap diambil',
       history: [
-        { status: 'Diterima', time: '11.42', actor: 'Sistem' },
+        {
+          status: 'Diterima',
+          time: '11.42',
+          actor: 'Sistem',
+          note: 'Pembayaran QRIS EduCafe terverifikasi',
+        },
         { status: 'Diproses', time: '11.46', actor: 'Admin' },
         { status: 'Siap diambil', time: '11.54', actor: 'Barista' },
       ],
@@ -205,21 +517,47 @@ export function createInitialOrders(todayDate: string): Order[] {
     {
       id: 'order-001',
       code: '001',
+      pickupPin: generatePickupPin(`${todayDate}-001`),
       orderDate: todayDate,
       dailySequence: 1,
+      source: 'online',
       customerName: 'Fajar Hidayat',
       customerEmail: 'fajar.hidayat@itpln.ac.id',
       slotId: 'slot-1200',
       slotTime: '12.00',
       slotDateLabel: 'Hari ini',
       items: [
-        { menuItemId: 'menu-kopi-susu', name: 'Kopi Susu', price: 15000, quantity: 1 },
+        {
+          lineKey: 'menu-kopi-susu|t:dingin|s:normal|a:|n:',
+          menuItemId: 'menu-kopi-susu',
+          name: 'Kopi Susu',
+          basePrice: 15000,
+          price: 15000,
+          quantity: 1,
+          temperature: 'Dingin',
+          sugarLevel: 'Normal',
+        },
       ],
+      subtotal: 15000,
+      discount: 0,
       total: 15000,
+      paymentMethod: 'qris',
+      paymentStatus: 'Refund',
       status: 'Dibatalkan',
+      cancelReason: 'Dibatalkan pelanggan sebelum diproses',
       history: [
-        { status: 'Diterima', time: '11.35', actor: 'Sistem' },
-        { status: 'Dibatalkan', time: '11.39', actor: 'Pelanggan' },
+        {
+          status: 'Diterima',
+          time: '11.35',
+          actor: 'Sistem',
+          note: 'Pembayaran QRIS EduCafe terverifikasi',
+        },
+        {
+          status: 'Dibatalkan',
+          time: '11.39',
+          actor: 'Pelanggan',
+          note: 'Dibatalkan pelanggan sebelum diproses (otomatis refund)',
+        },
       ],
       createdAt: 1700000020000,
     },
@@ -229,10 +567,23 @@ export function createInitialOrders(todayDate: string): Order[] {
 export function createInitialCafeState(nowMs: number = Date.now()): CafeState {
   const todayDate = formatDateKey(new Date(nowMs));
   return {
+    accounts: INITIAL_ACCOUNTS.map((acc) => ({ ...acc })),
     categories: [...INITIAL_CATEGORIES],
-    menuItems: INITIAL_MENU_ITEMS.map((item) => ({ ...item })),
+    menuItems: INITIAL_MENU_ITEMS.map((item) => ({
+      ...item,
+      temperatureOptions: item.temperatureOptions ? [...item.temperatureOptions] : undefined,
+      sugarOptions: item.sugarOptions ? [...item.sugarOptions] : undefined,
+      addons: item.addons ? item.addons.map((a) => ({ ...a })) : undefined,
+    })),
     slots: INITIAL_SLOTS.map((slot) => ({ ...slot })),
     orders: createInitialOrders(todayDate),
+    vouchers: INITIAL_VOUCHERS.map((v) => ({ ...v })),
+    storeStatus: {
+      isOpen: true,
+      closedMessage:
+        'EduCafe ITPLN sedang jeda istirahat sementara. Pesanan online akan dibuka kembali segera.',
+      openHoursLabel: '08.00 – 17.00 WIB',
+    },
     minLeadMinutes: DEFAULT_MIN_LEAD_MINUTES,
     orderSequenceDate: todayDate,
     dailyOrderSequence: 5, // Next order today will be 006; resets to 001 on next day

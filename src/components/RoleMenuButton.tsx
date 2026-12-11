@@ -2,11 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Clock,
+  ExternalLink,
   LayoutDashboard,
   LogOut,
   MonitorPlay,
   RotateCcw,
   ShoppingBag,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useCafe } from '../context/CafeContext';
 import type { UserRole } from '../domain/types';
@@ -29,11 +32,14 @@ export function RoleMenuButton({
   const {
     currentUser,
     serverTime,
+    soundEnabled,
+    toggleSound,
     switchRole,
     logout,
     resetDemoData,
     setSimulatedServerTime,
     advanceSimulatedServerMinutes,
+    syncToRealClock,
     simulateNextDay,
   } = useCafe();
   const [open, setOpen] = useState(false);
@@ -105,6 +111,13 @@ export function RoleMenuButton({
     setOpen(false);
   };
 
+  const openRoleInNewTab = (role: UserRole) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('role', role);
+    window.open(url.toString(), '_blank', 'noopener');
+    setOpen(false);
+  };
+
   const popoverPosition =
     menuDirection === 'top-left'
       ? 'bottom-full left-0 mb-2'
@@ -130,63 +143,76 @@ export function RoleMenuButton({
       {open && (
         <div
           role="menu"
-          className={`absolute ${popoverPosition} w-72 rounded-2xl border shadow-lg p-2 z-50 ${menuStyles}`}
+          className={`absolute ${popoverPosition} w-80 rounded-2xl border shadow-xl p-2 z-50 ${menuStyles}`}
         >
           <div className={`px-3 py-2 border-b ${dividerColor}`}>
             <p className="text-sm font-bold truncate">{currentUser?.name ?? 'Pengguna'}</p>
             <p className={`text-xs font-mono truncate mt-0.5 ${mutedText}`}>
               {currentUser?.email ?? ''}
             </p>
+            {currentUser?.unitOrNim && (
+              <p className={`text-[11px] truncate mt-0.5 ${mutedText}`}>
+                {currentUser.unitOrNim}
+              </p>
+            )}
           </div>
 
           <div className="py-1.5">
-            <p className={`px-3 py-1 text-xs font-semibold ${mutedText}`}>
-              Pindah tampilan peran
-            </p>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => handleSelectRole('pelanggan')}
-              className={`w-full px-3 py-2.5 rounded-xl text-left text-sm font-medium flex items-center justify-between transition-colors ${itemHoverStyles}`}
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <ShoppingBag className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
-                <span>Pelanggan (Hijau)</span>
-              </span>
-              {currentRole === 'pelanggan' && (
-                <span className="text-xs font-semibold text-[#0F6B54]">Aktif</span>
-              )}
-            </button>
+            <div className="px-3 py-1 flex items-center justify-between">
+              <p className={`text-xs font-semibold ${mutedText}`}>
+                Pindah tampilan (tanpa login)
+              </p>
+              <span className={`text-[10px] ${mutedText}`}>Tab baru ↗</span>
+            </div>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => handleSelectRole('admin')}
-              className={`w-full px-3 py-2.5 rounded-xl text-left text-sm font-medium flex items-center justify-between transition-colors ${itemHoverStyles}`}
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <LayoutDashboard className="w-4 h-4 text-[#294D9E]" aria-hidden="true" />
-                <span>Admin (Biru-Abu)</span>
-              </span>
-              {currentRole === 'admin' && (
-                <span className="text-xs font-semibold text-[#294D9E]">Aktif</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => handleSelectRole('barista')}
-              className={`w-full px-3 py-2.5 rounded-xl text-left text-sm font-medium flex items-center justify-between transition-colors ${itemHoverStyles}`}
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <MonitorPlay className="w-4 h-4 text-[#F4BE4F]" aria-hidden="true" />
-                <span>Barista (Gelap)</span>
-              </span>
-              {currentRole === 'barista' && (
-                <span className="text-xs font-semibold text-[#F4BE4F]">Aktif</span>
-              )}
-            </button>
+            {(
+              [
+                {
+                  role: 'pelanggan' as const,
+                  label: 'Pelanggan (Hijau)',
+                  icon: ShoppingBag,
+                  color: 'text-[#0F6B54]',
+                },
+                {
+                  role: 'admin' as const,
+                  label: 'Admin (Biru-Abu)',
+                  icon: LayoutDashboard,
+                  color: 'text-[#294D9E]',
+                },
+                {
+                  role: 'barista' as const,
+                  label: 'Barista (Gelap)',
+                  icon: MonitorPlay,
+                  color: 'text-[#F4BE4F]',
+                },
+              ] as const
+            ).map(({ role, label, icon: Icon, color }) => (
+              <div key={role} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleSelectRole(role)}
+                  className={`flex-1 px-3 py-2 rounded-xl text-left text-sm font-medium flex items-center justify-between transition-colors ${itemHoverStyles}`}
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Icon className={`w-4 h-4 ${color}`} aria-hidden="true" />
+                    <span>{label}</span>
+                  </span>
+                  {currentRole === role && (
+                    <span className={`text-xs font-semibold ${color}`}>Aktif</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  title={`Buka ${label} di tab baru untuk uji sinkronisasi real-time`}
+                  aria-label={`Buka ${label} di tab baru`}
+                  onClick={() => openRoleInNewTab(role)}
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${mutedText} ${itemHoverStyles}`}
+                >
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
           </div>
 
           {/* Quick Prototype Server Clock Controls */}
@@ -200,7 +226,7 @@ export function RoleMenuButton({
                 {serverTime.timeLabel} · {serverTime.date.slice(5)}
               </span>
             </div>
-            <div className="mt-2 grid grid-cols-4 gap-1.5">
+            <div className="mt-2 grid grid-cols-5 gap-1">
               <button
                 type="button"
                 onClick={() => setSimulatedServerTime(12 * 60)}
@@ -227,12 +253,39 @@ export function RoleMenuButton({
                 onClick={simulateNextDay}
                 className={`h-7 rounded-lg text-[11px] font-semibold transition-colors ${chipStyles}`}
               >
-                +1 hr
+                +1hr
+              </button>
+              <button
+                type="button"
+                title="Sinkronkan ke jam perangkat saat ini"
+                onClick={syncToRealClock}
+                className={`h-7 rounded-lg text-[11px] font-semibold transition-colors ${chipStyles}`}
+              >
+                Nyata
               </button>
             </div>
           </div>
 
           <div className={`pt-1.5 border-t ${dividerColor} space-y-0.5`}>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={toggleSound}
+              className={`w-full px-3 py-2 rounded-xl text-left text-sm font-medium flex items-center justify-between transition-colors ${itemHoverStyles}`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4 opacity-75" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-4 h-4 opacity-75" aria-hidden="true" />
+                )}
+                <span>Suara notifikasi</span>
+              </span>
+              <span className={`text-xs font-semibold ${mutedText}`}>
+                {soundEnabled ? 'Aktif' : 'Mati'}
+              </span>
+            </button>
+
             <button
               type="button"
               role="menuitem"

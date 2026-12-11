@@ -1,16 +1,30 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, Check, ChevronLeft, Sparkles, Ticket, XCircle } from 'lucide-react';
+import {
+  BellRing,
+  Check,
+  ChevronLeft,
+  QrCode,
+  RotateCcw,
+  Sparkles,
+  Star,
+  Ticket,
+  XCircle,
+} from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
 import {
   canCancelOrder,
   canPickUpEarlyNow,
+  formatCustomizationSummary,
   formatRupiah,
+  getPaymentMethodLabel,
 } from '../../domain/cafeLogic';
 import { DEFAULT_CUSTOMER_ORDER_ID } from '../../domain/seedData';
-import type { OrderStatus } from '../../domain/types';
+import type { OrderRating, OrderStatus } from '../../domain/types';
+import { QrCodeSvg } from '../QrCodeSvg';
 
 interface CustomerOrderStatusViewProps {
   onBack: () => void;
+  onOpenCart: () => void;
 }
 
 const PROGRESS_STEPS: OrderStatus[] = [
@@ -20,7 +34,10 @@ const PROGRESS_STEPS: OrderStatus[] = [
   'Selesai',
 ];
 
-export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps) {
+export function CustomerOrderStatusView({
+  onBack,
+  onOpenCart,
+}: CustomerOrderStatusViewProps) {
   const {
     state,
     serverTime,
@@ -28,8 +45,13 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
     activeCustomerOrderId,
     setActiveCustomerOrderId,
     cancelCustomerOrder,
+    reorderFromOrder,
+    rateCustomerOrder,
   } = useCafe();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [showQrTicket, setShowQrTicket] = useState(false);
+  const [ratingStars, setRatingStars] = useState<OrderRating['stars']>(5);
+  const [ratingComment, setRatingComment] = useState('');
 
   // Show orders belonging to current customer (plus default demo order for continuity)
   const customerOrders = useMemo(() => {
@@ -51,7 +73,6 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
     );
   }, [customerOrders, activeCustomerOrderId]);
 
-  // All customer orders that have transitioned to "Siap diambil"
   const readyCustomerOrders = useMemo(
     () => customerOrders.filter((o) => o.status === 'Siap diambil'),
     [customerOrders]
@@ -70,7 +91,7 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
             <ChevronLeft className="w-5 h-5" aria-hidden="true" />
           </button>
           <h1 className="text-2xl font-extrabold tracking-tight text-[#12211B]">
-            Status pesanan
+            Pesanan saya
           </h1>
         </div>
         <div className="rounded-2xl bg-white border border-[#E2EAE5] p-10 text-center max-w-lg mx-auto">
@@ -92,6 +113,7 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
 
   const isCancelled = currentOrder.status === 'Dibatalkan';
   const isReady = currentOrder.status === 'Siap diambil';
+  const isCompleted = currentOrder.status === 'Selesai';
   const isEarlyPickup = canPickUpEarlyNow(currentOrder, serverTime.minutes);
   const currentStepIndex = PROGRESS_STEPS.indexOf(currentOrder.status);
   const cancellable = canCancelOrder(currentOrder.status);
@@ -99,6 +121,26 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
   const historyByStatus = new Map(
     currentOrder.history.map((entry) => [entry.status, entry])
   );
+
+  const handleReorder = () => {
+    const res = reorderFromOrder(currentOrder.id);
+    if (res.addedCount > 0) {
+      onOpenCart();
+    }
+  };
+
+  const handleRatingSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    rateCustomerOrder(currentOrder.id, ratingStars, ratingComment);
+    setRatingComment('');
+  };
+
+  const paymentBadgeClass =
+    currentOrder.paymentStatus === 'Lunas'
+      ? 'bg-[#E2F5EC] text-[#0E6A4C]'
+      : currentOrder.paymentStatus === 'Refund'
+        ? 'bg-[#FCEAEA] text-[#A6222B]'
+        : 'bg-[#FEF4DF] text-[#9A5B06]';
 
   return (
     <div className="pb-12">
@@ -115,7 +157,7 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
           </button>
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight text-[#12211B]">
-              Status pesanan
+              Status &amp; Riwayat Pesanan
             </h1>
             <p className="text-xs text-[#52665E] font-mono tabular-nums">
               Jam server {serverTime.timeLabel} · {serverTime.date}
@@ -125,7 +167,7 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
 
         {/* Switch between customer's multiple orders if more than one exists */}
         {customerOrders.length > 1 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             {customerOrders.map((order) => {
               const selected = order.id === currentOrder.id;
               const orderReady = order.status === 'Siap diambil';
@@ -136,6 +178,7 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
                   onClick={() => {
                     setActiveCustomerOrderId(order.id);
                     setConfirmingCancel(false);
+                    setShowQrTicket(false);
                   }}
                   className={`h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors focus-ring-green inline-flex items-center gap-1.5 tabular-nums ${
                     selected
@@ -152,6 +195,7 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
                     />
                   )}
                   <span className="font-mono">#{order.code}</span>
+                  <span className="opacity-75 text-[11px]">{order.status}</span>
                 </button>
               );
             })}
@@ -161,11 +205,7 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
 
       {/* Prominent In-Web Notification Banner whenever an order is "Siap diambil" */}
       {readyCustomerOrders.length > 0 && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mt-6 space-y-3"
-        >
+        <div role="status" aria-live="polite" className="mt-6 space-y-3">
           {readyCustomerOrders.map((readyOrder) => {
             const readyEntry = [...readyOrder.history]
               .reverse()
@@ -190,6 +230,9 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-[#0F6B54] text-white font-mono text-sm font-extrabold tabular-nums">
                         No. {readyOrder.code}
                       </span>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-white border border-[#9EC5B6] text-[#0F6B54] font-mono text-xs font-bold tabular-nums">
+                        PIN {readyOrder.pickupPin}
+                      </span>
                       {readyEarly && (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-xs font-bold">
                           <Sparkles className="w-3 h-3" aria-hidden="true" />
@@ -200,7 +243,7 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
                     <p className="mt-1.5 text-sm font-semibold text-[#12211B]">
                       {readyEarly
                         ? `Pesanan Nomor ${readyOrder.code} sudah selesai lebih cepat dari slot ${readyOrder.slotTime}. Kamu boleh langsung mengambilnya sekarang!`
-                        : `Pesanan Nomor ${readyOrder.code} sudah menunggu di counter EduCafe. Tunjukkan nomor order saat pengambilan.`}
+                        : `Pesanan Nomor ${readyOrder.code} sudah menunggu di counter EduCafe. Tunjukkan nomor order & PIN saat pengambilan.`}
                     </p>
                     {readyEntry && (
                       <p className="mt-1 text-xs text-[#346151] font-mono tabular-nums">
@@ -238,9 +281,14 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-white/15 text-white text-sm font-bold font-mono tabular-nums">
-                No. Order {currentOrder.code}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-white/15 text-white text-sm font-bold font-mono tabular-nums">
+                  No. Order {currentOrder.code}
+                </span>
+                <span className="inline-flex items-center px-2.5 py-1 rounded-xl bg-black/20 text-white/95 text-xs font-mono font-bold tabular-nums">
+                  PIN {currentOrder.pickupPin}
+                </span>
+              </div>
               {isEarlyPickup && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FEF3C7] text-[#78350F] text-xs font-bold">
                   <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
@@ -254,13 +302,15 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
             </p>
             <p className="mt-2 text-sm text-white/90 tabular-nums leading-relaxed">
               {isCancelled
-                ? `Slot pickup pukul ${currentOrder.slotTime} telah dikosongkan kembali.`
+                ? currentOrder.cancelReason
+                  ? `Alasan: ${currentOrder.cancelReason}. Slot pickup ${currentOrder.slotTime} telah dikosongkan.`
+                  : `Slot pickup pukul ${currentOrder.slotTime} telah dikosongkan kembali.`
                 : isReady
                   ? isEarlyPickup
-                    ? `Siap lebih awal sebelum jadwal ${currentOrder.slotTime}. Silakan langsung ambil di counter EduCafe dengan Nomor Order ${currentOrder.code}.`
-                    : `Silakan ambil di counter EduCafe dengan menunjukkan Nomor Order ${currentOrder.code}.`
-                  : currentOrder.status === 'Selesai'
-                    ? `Pesanan Nomor ${currentOrder.code} sudah selesai diambil.`
+                    ? `Siap lebih awal sebelum jadwal ${currentOrder.slotTime}. Silakan langsung ambil di counter EduCafe dengan No. Order ${currentOrder.code}.`
+                    : `Silakan ambil di counter EduCafe dengan menunjukkan No. Order ${currentOrder.code} & PIN ${currentOrder.pickupPin}.`
+                  : isCompleted
+                    ? `Pesanan Nomor ${currentOrder.code} sudah selesai diambil. Terima kasih telah memesan di EduCafe ITPLN!`
                     : `Jadwal pickup pukul ${currentOrder.slotTime} di EduCafe · boleh diambil lebih awal jika sudah Siap diambil.`}
             </p>
           </div>
@@ -281,8 +331,14 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
                     Pesanan dibatalkan
                   </p>
                   <p className="mt-1 text-sm text-[#52665E]">
-                    Pesanan ini dibatalkan sebelum diproses sehingga slot pickup otomatis tersedia kembali.
+                    {currentOrder.cancelReason ||
+                      'Pesanan dibatalkan sehingga slot pickup dan stok otomatis tersedia kembali.'}
                   </p>
+                  {currentOrder.paymentStatus === 'Refund' && (
+                    <p className="mt-2 inline-block px-2.5 py-1 rounded-lg bg-[#FCEAEA] text-[#A6222B] text-xs font-semibold">
+                      Status pembayaran: Refund otomatis diproses
+                    </p>
+                  )}
                 </div>
               </div>
             ) : (
@@ -293,11 +349,11 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
                   return (
                     <li
                       key={step}
-                      className="flex items-center justify-between gap-4"
+                      className="flex items-start justify-between gap-4"
                     >
-                      <div className="flex items-center gap-3.5">
+                      <div className="flex items-start gap-3.5">
                         <span
-                          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
                             completed
                               ? 'bg-[#0F6B54] text-white'
                               : 'border-2 border-[#CBD6D0] bg-white'
@@ -306,19 +362,26 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
                         >
                           {completed && <Check className="w-4 h-4 stroke-[2.75]" />}
                         </span>
-                        <span
-                          className={`text-[15px] ${
-                            completed
-                              ? 'font-bold text-[#12211B]'
-                              : 'font-medium text-[#6C7F77]'
-                          }`}
-                        >
-                          {step}
-                        </span>
+                        <div>
+                          <span
+                            className={`text-[15px] ${
+                              completed
+                                ? 'font-bold text-[#12211B]'
+                                : 'font-medium text-[#6C7F77]'
+                            }`}
+                          >
+                            {step}
+                          </span>
+                          {entry?.note && (
+                            <p className="text-xs text-[#52665E] mt-0.5">
+                              {entry.note}
+                            </p>
+                          )}
+                        </div>
                       </div>
 
                       {entry && (
-                        <span className="text-xs text-[#52665E] font-mono tabular-nums">
+                        <span className="text-xs text-[#52665E] font-mono tabular-nums whitespace-nowrap shrink-0">
                           {entry.time} · {entry.actor}
                         </span>
                       )}
@@ -328,9 +391,85 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
               </ol>
             )}
           </section>
+
+          {/* Rating Card when Completed */}
+          {isCompleted && (
+            <section
+              aria-label="Penilaian pesanan"
+              className="rounded-2xl bg-white border border-[#E2EAE5] p-6"
+            >
+              {currentOrder.rating ? (
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-bold text-[#12211B]">
+                      Ulasan kamu
+                    </h2>
+                    <div className="flex items-center gap-0.5 text-[#F59E0B]">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <Star
+                          key={i}
+                          className={`w-4 h-4 ${
+                            i < currentOrder.rating!.stars ? 'fill-current' : 'opacity-25'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  {currentOrder.rating.comment && (
+                    <p className="mt-2 text-sm text-[#344940]">
+                      “{currentOrder.rating.comment}”
+                    </p>
+                  )}
+                  <p className="mt-1 text-xs font-mono text-[#6C7F77]">
+                    Tersimpan · {currentOrder.rating.ratedAt}
+                  </p>
+                </div>
+              ) : (
+                <form onSubmit={handleRatingSubmit} className="space-y-3">
+                  <h2 className="text-base font-bold text-[#12211B]">
+                    Bagaimana pesananmu hari ini?
+                  </h2>
+                  <div className="flex items-center gap-1.5">
+                    {([1, 2, 3, 4, 5] as const).map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        aria-label={`Beri ${star} bintang`}
+                        onClick={() => setRatingStars(star)}
+                        className="p-1 text-[#F59E0B] hover:scale-110 transition-transform"
+                      >
+                        <Star
+                          className={`w-7 h-7 ${
+                            star <= ratingStars ? 'fill-current' : 'opacity-30'
+                          }`}
+                        />
+                      </button>
+                    ))}
+                    <span className="ml-2 text-sm font-bold text-[#12211B]">
+                      {ratingStars}/5
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={ratingComment}
+                    onChange={(e) => setRatingComment(e.target.value)}
+                    placeholder="Tulis komentar singkat (opsional)..."
+                    className="w-full h-11 px-3.5 rounded-xl border border-[#D4DDD8] text-sm text-[#12211B] focus:outline-none focus:border-[#0F6B54]"
+                  />
+                  <button
+                    type="submit"
+                    className="h-10 px-5 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-semibold transition-colors"
+                  >
+                    Kirim penilaian
+                  </button>
+                </form>
+              )}
+            </section>
+          )}
         </div>
 
-        {/* Right Column: Bukti Pesanan (with Prominent Nomor Order) + Cancel Action */}
+        {/* Right Column: Bukti Pesanan + QR Ticket + Cancel / Reorder Action */}
         <div className="lg:col-span-5 space-y-5">
           <section
             aria-label="Bukti pesanan"
@@ -338,57 +477,137 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[#12211B]">Bukti pesanan</h2>
-              <span className="text-xs font-mono text-[#52665E] tabular-nums">
-                {currentOrder.orderDate}
+              <span
+                className={`px-2.5 py-0.5 rounded-md text-xs font-bold ${paymentBadgeClass}`}
+              >
+                {currentOrder.paymentStatus}
               </span>
             </div>
 
-            {/* Pickup Order Number Ticket Box */}
-            <div className="mt-4 rounded-2xl bg-[#F2F8F5] border border-dashed border-[#9EC5B6] px-4 py-4 flex items-center justify-between gap-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#3B6254] inline-flex items-center gap-1.5">
-                  <Ticket className="w-3.5 h-3.5" aria-hidden="true" />
-                  Nomor Order
-                </p>
-                <p className="mt-1 text-xs text-[#52665E]">
-                  Tunjukkan saat mengambil pesanan
-                </p>
+            {/* Pickup Order Number & PIN Ticket Box */}
+            <div className="mt-4 rounded-2xl bg-[#F2F8F5] border border-dashed border-[#9EC5B6] px-4 py-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#3B6254] inline-flex items-center gap-1.5">
+                    <Ticket className="w-3.5 h-3.5" aria-hidden="true" />
+                    Nomor Order
+                  </p>
+                  <p className="mt-1 text-xs font-mono font-bold text-[#12211B] tabular-nums">
+                    PIN Ambil: {currentOrder.pickupPin}
+                  </p>
+                </div>
+                <span className="text-3xl sm:text-4xl font-extrabold font-mono tracking-wider text-[#0F6B54] tabular-nums">
+                  {currentOrder.code}
+                </span>
               </div>
-              <span className="text-3xl sm:text-4xl font-extrabold font-mono tracking-wider text-[#0F6B54] tabular-nums">
-                {currentOrder.code}
-              </span>
+
+              {!isCancelled && (
+                <div className="mt-3 pt-3 border-t border-[#CBE4D7] flex items-center justify-between">
+                  <span className="text-xs text-[#3B6254]">
+                    Tunjukkan tiket saat ambil di counter
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowQrTicket((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[#0F6B54] hover:underline"
+                  >
+                    <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                    {showQrTicket ? 'Tutup QR' : 'Tampilkan QR'}
+                  </button>
+                </div>
+              )}
+
+              {showQrTicket && !isCancelled && (
+                <div className="mt-4 flex flex-col items-center">
+                  <QrCodeSvg
+                    value={`EDUCAFE-PICKUP-${currentOrder.orderDate}-${currentOrder.code}-${currentOrder.pickupPin}`}
+                    size={140}
+                    centerBadge={currentOrder.code}
+                  />
+                </div>
+              )}
             </div>
 
-            <p className="mt-4 text-xs text-[#52665E]">
-              {currentOrder.customerName} · Slot {currentOrder.slotDateLabel},{' '}
-              <span className="font-semibold text-[#12211B] tabular-nums">
-                {currentOrder.slotTime}
-              </span>
-            </p>
+            <div className="mt-4 space-y-1 text-xs text-[#52665E]">
+              <p>
+                {currentOrder.customerName} · Slot {currentOrder.slotDateLabel},{' '}
+                <span className="font-semibold text-[#12211B] tabular-nums">
+                  {currentOrder.slotTime}
+                </span>
+              </p>
+              <p>
+                Metode: <strong className="text-[#12211B]">{getPaymentMethodLabel(currentOrder.paymentMethod)}</strong> ·{' '}
+                <span className="font-mono">{currentOrder.orderDate}</span>
+              </p>
+              {currentOrder.orderNote && (
+                <p className="italic text-[#0F6B54]">
+                  Catatan: “{currentOrder.orderNote}”
+                </p>
+              )}
+            </div>
 
             <ul className="mt-4 space-y-2.5 text-sm">
-              {currentOrder.items.map((line) => (
-                <li
-                  key={line.menuItemId}
-                  className="flex items-center justify-between gap-3"
-                >
-                  <span className="text-[#2D4138]">
-                    {line.quantity} × {line.name}
-                  </span>
-                  <span className="font-medium text-[#12211B] tabular-nums shrink-0">
-                    {formatRupiah(line.price * line.quantity)}
-                  </span>
-                </li>
-              ))}
+              {currentOrder.items.map((line) => {
+                const customSummary = formatCustomizationSummary(line);
+                return (
+                  <li
+                    key={line.lineKey || line.menuItemId}
+                    className="flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <span className="text-[#2D4138] font-medium">
+                        {line.quantity} × {line.name}
+                      </span>
+                      {customSummary && (
+                        <p className="text-[11px] text-[#52665E]">{customSummary}</p>
+                      )}
+                      {line.note && (
+                        <p className="text-[11px] italic text-[#0F6B54]">
+                          “{line.note}”
+                        </p>
+                      )}
+                    </div>
+                    <span className="font-medium text-[#12211B] tabular-nums shrink-0">
+                      {formatRupiah(line.price * line.quantity)}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
 
-            <div className="mt-4 pt-4 border-t border-[#E6EFEA] flex items-center justify-between">
-              <span className="text-base font-bold text-[#12211B]">Total</span>
-              <span className="text-lg font-extrabold text-[#12211B] tabular-nums">
-                {formatRupiah(currentOrder.total)}
-              </span>
+            <div className="mt-4 pt-3 border-t border-[#E6EFEA] space-y-1.5 text-sm">
+              {currentOrder.discount > 0 && (
+                <>
+                  <div className="flex items-center justify-between text-[#52665E]">
+                    <span>Subtotal</span>
+                    <span className="tabular-nums">{formatRupiah(currentOrder.subtotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[#0F6B54] font-semibold">
+                    <span>Promo ({currentOrder.voucherCode})</span>
+                    <span className="tabular-nums">-{formatRupiah(currentOrder.discount)}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-base font-bold text-[#12211B]">Total</span>
+                <span className="text-lg font-extrabold text-[#12211B] tabular-nums">
+                  {formatRupiah(currentOrder.total)}
+                </span>
+              </div>
             </div>
           </section>
+
+          {/* Reorder button for completed/cancelled orders */}
+          {(isCompleted || isCancelled) && (
+            <button
+              type="button"
+              onClick={handleReorder}
+              className="w-full h-12 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors focus-ring-green"
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              <span>Pesan lagi menu yang sama</span>
+            </button>
+          )}
 
           {/* Cancellation Section: Strictly visible only while status === Diterima */}
           {cancellable && (
@@ -404,7 +623,10 @@ export function CustomerOrderStatusView({ onBack }: CustomerOrderStatusViewProps
               ) : (
                 <div className="rounded-2xl bg-[#FEF3F2] border border-[#FECDCA] p-4 space-y-3">
                   <p className="text-sm font-semibold text-[#912018]">
-                    Batalkan Pesanan No. {currentOrder.code}? Slot pickup akan langsung dikosongkan.
+                    Batalkan Pesanan No. {currentOrder.code}? Slot pickup dan stok akan langsung dikembalikan
+                    {currentOrder.paymentStatus === 'Lunas'
+                      ? ', serta pembayaran akan ditandai Refund.'
+                      : '.'}
                   </p>
                   <div className="grid grid-cols-2 gap-2.5">
                     <button

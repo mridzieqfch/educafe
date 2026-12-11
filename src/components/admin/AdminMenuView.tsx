@@ -1,11 +1,28 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
 import { formatRupiah } from '../../domain/cafeLogic';
 import type { MenuItem } from '../../domain/types';
 
 export function AdminMenuView() {
-  const { state, addCategory, addMenuItem, updateMenuItem } = useCafe();
+  const {
+    state,
+    addCategory,
+    deleteCategory,
+    addMenuItem,
+    updateMenuItem,
+    adjustMenuStock,
+    toggleMenuItemActive,
+    deleteMenuItem,
+    pushToast,
+  } = useCafe();
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
 
   // Inline new category form
@@ -20,6 +37,10 @@ export function AdminMenuView() {
   const [formCategory, setFormCategory] = useState(state.categories[0] ?? 'Kopi');
   const [formPrice, setFormPrice] = useState('15000');
   const [formStock, setFormStock] = useState('10');
+  const [formDescription, setFormDescription] = useState('');
+  const [formPrepMinutes, setFormPrepMinutes] = useState('4');
+  const [formBestSeller, setFormBestSeller] = useState(false);
+  const [formDrinkOptions, setFormDrinkOptions] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
   const filteredProducts = useMemo(() => {
@@ -27,16 +48,23 @@ export function AdminMenuView() {
     return state.menuItems.filter((item) => item.category === selectedCategory);
   }, [state.menuItems, selectedCategory]);
 
+  const lowStockItems = useMemo(
+    () => state.menuItems.filter((item) => item.isActive !== false && item.stock <= 3),
+    [state.menuItems]
+  );
+
   const openAddModal = () => {
     setEditingItem(null);
     setFormName('');
-    setFormCategory(
-      selectedCategory !== 'Semua'
-        ? selectedCategory
-        : state.categories[0] ?? 'Kopi'
-    );
+    const defaultCat =
+      selectedCategory !== 'Semua' ? selectedCategory : state.categories[0] ?? 'Kopi';
+    setFormCategory(defaultCat);
     setFormPrice('15000');
     setFormStock('10');
+    setFormDescription('');
+    setFormPrepMinutes('4');
+    setFormBestSeller(false);
+    setFormDrinkOptions(defaultCat.toLowerCase() !== 'makanan');
     setFormError(null);
     setModalOpen(true);
   };
@@ -47,6 +75,10 @@ export function AdminMenuView() {
     setFormCategory(item.category);
     setFormPrice(String(item.price));
     setFormStock(String(item.stock));
+    setFormDescription(item.description ?? '');
+    setFormPrepMinutes(String(item.prepMinutes ?? 4));
+    setFormBestSeller(Boolean(item.isBestSeller));
+    setFormDrinkOptions(Boolean(item.temperatureOptions?.length));
     setFormError(null);
     setModalOpen(true);
   };
@@ -58,6 +90,10 @@ export function AdminMenuView() {
       category: formCategory,
       price: Number(formPrice),
       stock: Number(formStock),
+      description: formDescription,
+      prepMinutes: Number(formPrepMinutes) || 4,
+      isBestSeller: formBestSeller,
+      hasDrinkOptions: formDrinkOptions,
     };
     const result = editingItem
       ? updateMenuItem(editingItem.id, payload)
@@ -83,13 +119,37 @@ export function AdminMenuView() {
     setAddingCategory(false);
   };
 
+  const handleDeleteCategory = (cat: string) => {
+    const res = deleteCategory(cat);
+    if (res.error) {
+      setCategoryError(res.error);
+      return;
+    }
+    if (selectedCategory === cat) {
+      setSelectedCategory('Semua');
+    }
+    setCategoryError(null);
+  };
+
+  const handleDeleteProduct = (item: MenuItem) => {
+    const res = deleteMenuItem(item.id);
+    if (res.error) {
+      pushToast({ title: 'Tidak dapat menghapus produk', description: res.error, tone: 'error' });
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header matching Concept Page 6 */}
       <div className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#141E30]">
-          Menu &amp; stok
-        </h1>
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#141E30]">
+            Menu &amp; stok
+          </h1>
+          <p className="mt-1 text-sm text-[#5B6B82]">
+            Perubahan stok, harga, dan status aktif langsung tersinkronisasi ke halaman pelanggan.
+          </p>
+        </div>
         <button
           type="button"
           onClick={openAddModal}
@@ -100,6 +160,22 @@ export function AdminMenuView() {
         </button>
       </div>
 
+      {/* Low Stock Alert Strip */}
+      {lowStockItems.length > 0 && (
+        <div
+          role="status"
+          className="rounded-2xl bg-[#FEF9EC] border border-[#F6DF9F] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[#854D0E]"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0" aria-hidden="true" />
+            <span className="font-semibold">
+              Perlu restok ({lowStockItems.length} menu):{' '}
+              {lowStockItems.map((i) => `${i.name} (${i.stock})`).join(', ')}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* 2-Column Workspace: Category Panel + Product Stock Table */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Category Selector Panel */}
@@ -109,24 +185,49 @@ export function AdminMenuView() {
           <div className="space-y-1.5" role="tablist" aria-label="Filter kategori produk">
             {['Semua', ...state.categories].map((category) => {
               const active = selectedCategory === category;
+              const count =
+                category === 'Semua'
+                  ? state.menuItems.length
+                  : state.menuItems.filter((m) => m.category === category).length;
               return (
-                <button
-                  key={category}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setSelectedCategory(category)}
-                  className={`w-full min-h-[42px] px-3.5 rounded-xl text-left text-sm font-semibold transition-colors focus-ring-admin ${
-                    active
-                      ? 'bg-[#E9F0FC] text-[#224391]'
-                      : 'bg-[#F6F8FB] text-[#33435B] hover:bg-[#EEF2F8]'
-                  }`}
-                >
-                  {category}
-                </button>
+                <div key={category} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setSelectedCategory(category);
+                      setCategoryError(null);
+                    }}
+                    className={`flex-1 min-h-[42px] px-3.5 rounded-xl text-left text-sm font-semibold flex items-center justify-between transition-colors focus-ring-admin ${
+                      active
+                        ? 'bg-[#E9F0FC] text-[#224391]'
+                        : 'bg-[#F6F8FB] text-[#33435B] hover:bg-[#EEF2F8]'
+                    }`}
+                  >
+                    <span className="truncate">{category}</span>
+                    <span className="text-xs font-mono opacity-75 tabular-nums">{count}</span>
+                  </button>
+                  {category !== 'Semua' && count === 0 && (
+                    <button
+                      type="button"
+                      aria-label={`Hapus kategori ${category}`}
+                      onClick={() => handleDeleteCategory(category)}
+                      className="w-9 h-10 rounded-xl text-[#7A8BA3] hover:text-[#B91C1C] hover:bg-[#FCEAEA] flex items-center justify-center shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
+
+          {categoryError && !addingCategory && (
+            <p role="alert" className="text-xs font-medium text-[#B91C1C] px-1">
+              {categoryError}
+            </p>
+          )}
 
           {!addingCategory ? (
             <button
@@ -202,49 +303,110 @@ export function AdminMenuView() {
                   <thead>
                     <tr className="border-b border-[#E8EEF6] text-xs font-semibold text-[#5B6B82]">
                       <th className="py-3.5 px-5">Produk</th>
-                      <th className="py-3.5 px-4">Kategori</th>
-                      <th className="py-3.5 px-4">Harga</th>
-                      <th className="py-3.5 px-4">Stok</th>
+                      <th className="py-3.5 px-3">Harga</th>
+                      <th className="py-3.5 px-3">Stok &amp; cepat</th>
                       <th className="py-3.5 px-5 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EDF1F7]">
                     {filteredProducts.map((item) => {
                       const available = item.stock > 0;
+                      const isHidden = item.isActive === false;
                       return (
                         <tr
                           key={item.id}
-                          className="hover:bg-[#F9FBFE] transition-colors"
+                          className={`hover:bg-[#F9FBFE] transition-colors ${
+                            isHidden ? 'opacity-60' : ''
+                          }`}
                         >
-                          <td className="py-4 px-5 font-bold text-[15px] text-[#141E30]">
-                            {item.name}
+                          <td className="py-4 px-5">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-[15px] text-[#141E30]">
+                                {item.name}
+                              </span>
+                              {isHidden && (
+                                <span className="px-2 py-0.5 rounded bg-[#EDF1F7] text-[#5B6B82] text-[10px] font-bold">
+                                  Disembunyikan
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#5B6B82] mt-0.5">
+                              {item.category}
+                              {item.temperatureOptions?.length ? ' · Varian Suhu/Gula' : ''}
+                            </p>
                           </td>
-                          <td className="py-4 px-4 text-sm text-[#5B6B82]">
-                            {item.category}
-                          </td>
-                          <td className="py-4 px-4 text-sm font-semibold text-[#141E30] tabular-nums whitespace-nowrap">
+
+                          <td className="py-4 px-3 text-sm font-semibold text-[#141E30] tabular-nums whitespace-nowrap">
                             {formatRupiah(item.price)}
                           </td>
-                          <td className="py-4 px-4 whitespace-nowrap">
-                            <span
-                              className={`inline-block px-2.5 py-1 rounded-md text-xs font-semibold tabular-nums ${
-                                available
-                                  ? 'bg-[#E2F5EC] text-[#0E6A4C]'
-                                  : 'bg-[#FCEAEA] text-[#A6222B]'
-                              }`}
-                            >
-                              {available ? `Tersedia (${item.stock})` : 'Habis'}
-                            </span>
+
+                          <td className="py-4 px-3 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`inline-block px-2.5 py-1 rounded-md text-xs font-semibold tabular-nums ${
+                                  !available
+                                    ? 'bg-[#FCEAEA] text-[#A6222B]'
+                                    : item.stock <= 3
+                                      ? 'bg-[#FEF4DF] text-[#9A5B06]'
+                                      : 'bg-[#E2F5EC] text-[#0E6A4C]'
+                                }`}
+                              >
+                                {available ? `Tersedia (${item.stock})` : 'Habis'}
+                              </span>
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-label={`Kurangi stok ${item.name} 1`}
+                                  onClick={() => adjustMenuStock(item.id, -1)}
+                                  className="h-7 px-2 rounded-lg bg-[#F3F6FA] hover:bg-[#E2E8F0] text-xs font-bold text-[#33435B]"
+                                >
+                                  -1
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Tambah stok ${item.name} 5`}
+                                  onClick={() => adjustMenuStock(item.id, 5)}
+                                  className="h-7 px-2 rounded-lg bg-[#E9F0FC] hover:bg-[#D4E2FA] text-xs font-bold text-[#224391]"
+                                >
+                                  +5
+                                </button>
+                              </div>
+                            </div>
                           </td>
+
                           <td className="py-4 px-5 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              aria-label={`Ubah ${item.name}`}
-                              onClick={() => openEditModal(item)}
-                              className="min-h-[40px] px-4 rounded-xl bg-white border border-[#D4DFEE] hover:border-[#294D9E] hover:text-[#294D9E] text-[#1E2B42] text-sm font-semibold transition-colors focus-ring-admin"
-                            >
-                              Ubah
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                title={isHidden ? 'Tampilkan di menu pelanggan' : 'Sembunyikan dari menu pelanggan'}
+                                aria-label={isHidden ? `Tampilkan ${item.name}` : `Sembunyikan ${item.name}`}
+                                onClick={() => toggleMenuItemActive(item.id)}
+                                className="w-9 h-9 rounded-xl bg-white border border-[#D4DFEE] hover:border-[#294D9E] text-[#475870] hover:text-[#294D9E] flex items-center justify-center transition-colors"
+                              >
+                                {isHidden ? (
+                                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                                ) : (
+                                  <Eye className="w-4 h-4" aria-hidden="true" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Ubah ${item.name}`}
+                                onClick={() => openEditModal(item)}
+                                className="min-h-[36px] px-3.5 rounded-xl bg-white border border-[#D4DFEE] hover:border-[#294D9E] hover:text-[#294D9E] text-[#1E2B42] text-xs sm:text-sm font-semibold transition-colors focus-ring-admin"
+                              >
+                                Ubah
+                              </button>
+                              <button
+                                type="button"
+                                title="Hapus produk"
+                                aria-label={`Hapus ${item.name}`}
+                                onClick={() => handleDeleteProduct(item)}
+                                className="w-9 h-9 rounded-xl border border-[#F3D1D1] text-[#B91C1C] hover:bg-[#FCEAEA] flex items-center justify-center transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -256,7 +418,7 @@ export function AdminMenuView() {
           </section>
 
           <p className="text-xs text-[#5B6B82] px-1">
-            Stok 0 otomatis menampilkan tombol Habis di menu pelanggan.
+            Stok 0 otomatis menampilkan tombol Habis di menu pelanggan dan menyesuaikan keranjang aktif.
           </p>
         </div>
       </div>
@@ -269,7 +431,7 @@ export function AdminMenuView() {
           aria-labelledby="product-modal-title"
           className="fixed inset-0 z-50 bg-[#0F172A]/45 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md bg-white rounded-2xl border border-[#DFE6F0] p-6 shadow-xl">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-[#DFE6F0] p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#EDF1F7]">
               <h2
                 id="product-modal-title"
@@ -300,30 +462,67 @@ export function AdminMenuView() {
                   type="text"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Contoh: Matcha Latte"
+                  placeholder="Contoh: Es Kopi Aren"
                   className="w-full h-11 px-3.5 rounded-xl border border-[#D4DFEE] text-sm text-[#141E30] focus:outline-none focus:border-[#294D9E]"
                 />
               </div>
 
               <div>
                 <label
-                  htmlFor="product-category"
+                  htmlFor="product-desc"
                   className="block text-sm font-semibold text-[#1E2B42] mb-1.5"
                 >
-                  Kategori
+                  Deskripsi singkat
                 </label>
-                <select
-                  id="product-category"
-                  value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-xl border border-[#D4DFEE] bg-white text-sm text-[#141E30] focus:outline-none focus:border-[#294D9E]"
-                >
-                  {state.categories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  id="product-desc"
+                  type="text"
+                  value={formDescription}
+                  onChange={(e) => setFormDescription(e.target.value)}
+                  placeholder="Contoh: Espresso dengan susu segar dan gula aren."
+                  className="w-full h-11 px-3.5 rounded-xl border border-[#D4DFEE] text-sm text-[#141E30] focus:outline-none focus:border-[#294D9E]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="product-category"
+                    className="block text-sm font-semibold text-[#1E2B42] mb-1.5"
+                  >
+                    Kategori
+                  </label>
+                  <select
+                    id="product-category"
+                    value={formCategory}
+                    onChange={(e) => setFormCategory(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl border border-[#D4DFEE] bg-white text-sm text-[#141E30] focus:outline-none focus:border-[#294D9E]"
+                  >
+                    {state.categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="product-prep"
+                    className="block text-sm font-semibold text-[#1E2B42] mb-1.5"
+                  >
+                    Estimasi buat (mnt)
+                  </label>
+                  <input
+                    id="product-prep"
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={formPrepMinutes}
+                    onChange={(e) => setFormPrepMinutes(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl border border-[#D4DFEE] text-sm text-[#141E30] tabular-nums focus:outline-none focus:border-[#294D9E]"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -370,6 +569,27 @@ export function AdminMenuView() {
                     className="w-full h-11 px-3.5 rounded-xl border border-[#D4DFEE] text-sm text-[#141E30] tabular-nums focus:outline-none focus:border-[#294D9E]"
                   />
                 </div>
+              </div>
+
+              <div className="flex flex-wrap gap-4 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E2B42] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formDrinkOptions}
+                    onChange={(e) => setFormDrinkOptions(e.target.checked)}
+                    className="rounded border-[#C7D3E5] text-[#294D9E]"
+                  />
+                  Aktifkan opsi Suhu &amp; Gula
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E2B42] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formBestSeller}
+                    onChange={(e) => setFormBestSeller(e.target.checked)}
+                    className="rounded border-[#C7D3E5] text-[#294D9E]"
+                  />
+                  Tandai sebagai Favorit
+                </label>
               </div>
 
               {formError && (

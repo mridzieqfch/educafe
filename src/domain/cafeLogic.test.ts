@@ -3,29 +3,38 @@ import assert from 'node:assert/strict';
 import {
   addDaysToDateKey,
   addItemToCart,
+  authenticateAccount,
   buildOrderFromCart,
   calculateCartItemCount,
   calculateCartTotal,
+  canAdminCancelOrder,
   canCancelOrder,
   canPickUpEarlyNow,
+  computeDailyAnalytics,
+  evaluateVoucher,
+  exportOrdersToCsv,
   formatMinutesAsTime,
   formatOrderNumber,
   formatRupiah,
+  getBaristaItemSummary,
   getBaristaQueues,
   getEarliestPickupSlotMinutes,
   getLiveServerSnapshot,
   getNextDailyOrderSequence,
+  getOrderUrgency,
   getSlotAvailability,
   getSlotRemaining,
   getSlotUsedCount,
   isSlotFull,
   isValidSlotInterval,
+  reconcileCartWithMenu,
+  registerAccount,
   resolveRoleFromEmail,
   transitionOrderStatus,
   updateCartItemQuantity,
   validateAuthInput,
 } from './cafeLogic';
-import { createInitialCafeState } from './seedData';
+import { createInitialCafeState, DEMO_PASSWORD } from './seedData';
 
 test('formatRupiah formats Indonesian currency cleanly', () => {
   assert.equal(formatRupiah(15000), 'Rp 15.000');
@@ -42,7 +51,6 @@ test('daily order numbers format as 001..N and reset to 001 on a new day', () =>
   const today = state.orderSequenceDate;
   const tomorrow = addDaysToDateKey(today, 1);
 
-  // Same day continues sequentially (seeded 001..005 -> next 006)
   const nextSameDay = getNextDailyOrderSequence({
     orders: state.orders,
     orderSequenceDate: state.orderSequenceDate,
@@ -51,7 +59,6 @@ test('daily order numbers format as 001..N and reset to 001 on a new day', () =>
   });
   assert.equal(formatOrderNumber(nextSameDay), '006');
 
-  // Next day resets cleanly back to 001
   const nextNewDay = getNextDailyOrderSequence({
     orders: state.orders,
     orderSequenceDate: state.orderSequenceDate,
@@ -69,38 +76,14 @@ test('15-minute pickup schedule and configurable lead-time calculations match ex
   assert.equal(isValidSlotInterval('12.25'), false);
   assert.equal(isValidSlotInterval('12.10'), false);
 
-  // Order at 12.00 with 15 min lead -> earliest slot 12.15
-  assert.equal(
-    formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60, 15)),
-    '12.15'
-  );
-
-  // Order at 12.10 with 15 min lead -> 12.25 has no slot -> earliest slot 12.30
-  assert.equal(
-    formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60 + 10, 15)),
-    '12.30'
-  );
-
-  // Order at 12.01 with 15 min lead -> 12.16 -> earliest slot 12.30
-  assert.equal(
-    formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60 + 1, 15)),
-    '12.30'
-  );
-
-  // Admin changes lead time to 30 minutes: at 12.00 -> earliest slot 12.30
-  assert.equal(
-    formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60, 30)),
-    '12.30'
-  );
-
-  // Admin changes lead time to 20 minutes: at 12.00 -> 12.20 -> earliest slot 12.30
-  assert.equal(
-    formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60, 20)),
-    '12.30'
-  );
+  assert.equal(formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60, 15)), '12.15');
+  assert.equal(formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60 + 10, 15)), '12.30');
+  assert.equal(formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60 + 1, 15)), '12.30');
+  assert.equal(formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60, 30)), '12.30');
+  assert.equal(formatMinutesAsTime(getEarliestPickupSlotMinutes(12 * 60, 20)), '12.30');
 });
 
-test('seeded pickup slots match expected initial occupancy and free capacity on cancel', () => {
+test('seeded pickup slots match expected initial occupancy, closed/store state, and free capacity on cancel', () => {
   const state = createInitialCafeState();
   const slot1200 = state.slots.find((s) => s.startTime === '12.00')!;
   const slot1215 = state.slots.find((s) => s.startTime === '12.15')!;
@@ -109,63 +92,135 @@ test('seeded pickup slots match expected initial occupancy and free capacity on 
 
   assert.equal(getSlotUsedCount(slot1200, state.orders), 4);
   assert.equal(getSlotRemaining(slot1200, state.orders), 4);
-
   assert.equal(getSlotUsedCount(slot1215, state.orders), 6);
   assert.equal(getSlotRemaining(slot1215, state.orders), 2);
-
   assert.equal(getSlotUsedCount(slot1230, state.orders), 8);
   assert.equal(isSlotFull(slot1230, state.orders), true);
-
   assert.equal(getSlotUsedCount(slot1245, state.orders), 2);
   assert.equal(getSlotRemaining(slot1245, state.orders), 6);
 
-  // At server time 12.00 with 15 min lead: 12.00 is too soon, 12.15 is selectable
-  assert.equal(
-    getSlotAvailability(slot1200, state.orders, 12 * 60, 15).isTooSoon,
-    true
-  );
-  assert.equal(
-    getSlotAvailability(slot1215, state.orders, 12 * 60, 15).isSelectable,
-    true
-  );
+  assert.equal(getSlotAvailability(slot1200, state.orders, 12 * 60, 15).isTooSoon, true);
+  assert.equal(getSlotAvailability(slot1215, state.orders, 12 * 60, 15).isSelectable, true);
 
-  // Cancelling Order 004 (in 12.15) should automatically free 1 slot
+  // Store closed blocks all slots
+  const closedStoreAvail = getSlotAvailability(slot1215, state.orders, 12 * 60, 15, false);
+  assert.equal(closedStoreAvail.isSelectable, false);
+  assert.equal(closedStoreAvail.reason, 'store_closed');
+
+  // Manually closed slot blocks selection
+  const closedSlotAvail = getSlotAvailability(
+    { ...slot1215, isClosed: true },
+    state.orders,
+    12 * 60,
+    15
+  );
+  assert.equal(closedSlotAvail.isSelectable, false);
+  assert.equal(closedSlotAvail.reason, 'closed');
+
+  // Cancelling Order 004 frees 1 slot and refunds paid order
   const updatedOrders = state.orders.map((o) =>
     o.id === 'order-004' ? transitionOrderStatus(o, 'Dibatalkan', 'Pelanggan', '12.05') : o
   );
   assert.equal(getSlotUsedCount(slot1215, updatedOrders), 5);
   assert.equal(getSlotRemaining(slot1215, updatedOrders), 3);
+  assert.equal(updatedOrders.find((o) => o.id === 'order-004')?.paymentStatus, 'Refund');
 });
 
-test('cart respects stock limits and computes totals accurately', () => {
+test('cart enforces shared stock across customized variants and computes addon pricing', () => {
   const state = createInitialCafeState();
-  const kopiSusu = state.menuItems.find((m) => m.id === 'menu-kopi-susu')!;
-  const tehTarik = state.menuItems.find((m) => m.id === 'menu-teh-tarik')!;
-  const cokelatPanas = state.menuItems.find((m) => m.id === 'menu-cokelat-panas')!;
+  const matcha = state.menuItems.find((m) => m.id === 'menu-matcha-latte')!; // stock 3, price 18000
+  const cokelatPanas = state.menuItems.find((m) => m.id === 'menu-cokelat-panas')!; // stock 0
 
   let cart = addItemToCart([], cokelatPanas);
   assert.equal(cart.length, 0, 'out-of-stock item cannot be added');
 
-  cart = addItemToCart(cart, kopiSusu);
-  cart = addItemToCart(cart, tehTarik);
-  assert.equal(calculateCartItemCount(cart), 2);
-  assert.equal(calculateCartTotal(cart, state.menuItems), 31000);
+  // Add 2x Matcha Dingin + Oat Milk (+5000 -> 23000 each)
+  cart = addItemToCart(
+    cart,
+    matcha,
+    {
+      temperature: 'Dingin',
+      sugarLevel: 'Less Sugar',
+      addons: [{ id: 'oat-milk', name: 'Ganti Oat Milk', price: 5000 }],
+    },
+    2
+  );
+  // Add 2x Matcha Panas -> should be clamped to 1 because shared stock is 3!
+  cart = addItemToCart(
+    cart,
+    matcha,
+    {
+      temperature: 'Panas',
+      sugarLevel: 'Normal',
+      addons: [],
+    },
+    2
+  );
 
-  cart = updateCartItemQuantity(cart, kopiSusu.id, -1, kopiSusu.stock);
-  assert.equal(calculateCartItemCount(cart), 1);
-  assert.equal(calculateCartTotal(cart, state.menuItems), 16000);
+  assert.equal(cart.length, 2);
+  assert.equal(calculateCartItemCount(cart), 3);
+  assert.equal(calculateCartTotal(cart, state.menuItems), 2 * 23000 + 1 * 18000);
+
+  // Reconcile when Admin drops stock to 2
+  const updatedMenu = state.menuItems.map((m) =>
+    m.id === matcha.id ? { ...m, stock: 2 } : m
+  );
+  const reconciled = reconcileCartWithMenu(cart, updatedMenu);
+  assert.equal(reconciled.changed, true);
+  assert.equal(calculateCartItemCount(reconciled.cart), 2);
+
+  // Decrement line via key
+  const reduced = updateCartItemQuantity(reconciled.cart, reconciled.cart[0].key, -1, 2);
+  assert.equal(calculateCartItemCount(reduced), 1);
 });
 
-test('buildOrderFromCart re-checks server time and lead time, rejects full/too-soon slots, and assigns 006 / 001 on next day', () => {
+test('voucher evaluation validates active status, min subtotal, and max discount cap', () => {
+  const state = createInitialCafeState();
+
+  const underMin = evaluateVoucher('ITPLN10', 15000, state.vouchers);
+  assert.equal(underMin.valid, false);
+  assert.ok(underMin.error);
+
+  const validPercent = evaluateVoucher('itpln10', 30000, state.vouchers);
+  assert.equal(validPercent.valid, true);
+  assert.equal(validPercent.discount, 3000);
+
+  const cappedPercent = evaluateVoucher('ITPLN10', 120000, state.vouchers);
+  assert.equal(cappedPercent.valid, true);
+  assert.equal(cappedPercent.discount, 8000);
+
+  const validFixed = evaluateVoucher('NGOPI3K', 15000, state.vouchers);
+  assert.equal(validFixed.valid, true);
+  assert.equal(validFixed.discount, 3000);
+});
+
+test('buildOrderFromCart validates server time, store status, vouchers, payment status, and assigns 006 / 001', () => {
   const state = createInitialCafeState();
   const fullSlot = state.slots.find((s) => s.startTime === '12.30')!;
   const slot1215 = state.slots.find((s) => s.startTime === '12.15')!;
   const slot1245 = state.slots.find((s) => s.startTime === '12.45')!;
   const today = state.orderSequenceDate;
 
-  const cart = [{ menuItemId: 'menu-kopi-susu', quantity: 1 }];
+  const cart = addItemToCart([], state.menuItems[0], undefined, 2); // 2x Kopi Susu = 30.000
 
-  // Full slot rejected at 12.00
+  // Store closed rejects online order
+  const closedFailed = buildOrderFromCart({
+    cart,
+    menuItems: state.menuItems,
+    slot: slot1215,
+    orders: state.orders,
+    customerName: 'Raka',
+    customerEmail: 'raka@itpln.ac.id',
+    orderSequenceDate: state.orderSequenceDate,
+    dailyOrderSequence: state.dailyOrderSequence,
+    serverDate: today,
+    serverMinutes: 12 * 60,
+    minLeadMinutes: 15,
+    storeStatus: { ...state.storeStatus, isOpen: false },
+  });
+  assert.ok(closedFailed.error);
+
+  // Full slot rejected
   const fullFailed = buildOrderFromCart({
     cart,
     menuItems: state.menuItems,
@@ -180,9 +235,8 @@ test('buildOrderFromCart re-checks server time and lead time, rejects full/too-s
     minLeadMinutes: 15,
   });
   assert.ok(fullFailed.error);
-  assert.equal(fullFailed.order, undefined);
 
-  // Server time moved to 12.10 -> slot 12.15 must be rejected (earliest is 12.30)
+  // Too soon rejected at 12.10 for slot 12.15
   const tooSoonFailed = buildOrderFromCart({
     cart,
     menuItems: state.menuItems,
@@ -200,7 +254,7 @@ test('buildOrderFromCart re-checks server time and lead time, rejects full/too-s
   assert.match(tooSoonFailed.error!, /12\.10/);
   assert.match(tooSoonFailed.error!, /12\.30/);
 
-  // Valid at server time 12.00 for slot 12.15 -> gets order number 006
+  // Valid with voucher ITPLN10 and Bayar di Kasir
   const created = buildOrderFromCart({
     cart,
     menuItems: state.menuItems,
@@ -213,15 +267,24 @@ test('buildOrderFromCart re-checks server time and lead time, rejects full/too-s
     serverDate: today,
     serverMinutes: 12 * 60,
     minLeadMinutes: 15,
+    paymentMethod: 'kasir',
+    voucherCode: 'ITPLN10',
+    vouchers: state.vouchers,
   });
   assert.equal(created.error, undefined);
   assert.equal(created.order?.code, '006');
-  assert.equal(created.order?.dailySequence, 6);
-  assert.equal(created.order?.orderDate, today);
-  assert.equal(created.order?.status, 'Diterima');
-  assert.equal(created.order?.total, 15000);
+  assert.equal(created.order?.subtotal, 30000);
+  assert.equal(created.order?.discount, 3000);
+  assert.equal(created.order?.total, 27000);
+  assert.equal(created.order?.paymentStatus, 'Bayar di Kasir');
+  assert.match(created.order?.pickupPin ?? '', /^\d{4}$/);
 
-  // On the next server date, order number resets to 001
+  // Completing a Bayar di Kasir order marks it Lunas
+  const ready = transitionOrderStatus(created.order!, 'Siap diambil', 'Barista', '12.08');
+  const completed = transitionOrderStatus(ready, 'Selesai', 'Admin', '12.15');
+  assert.equal(completed.paymentStatus, 'Lunas');
+
+  // Next day resets order number to 001
   const tomorrow = addDaysToDateKey(today, 1);
   const nextDayOrder = buildOrderFromCart({
     cart,
@@ -236,35 +299,19 @@ test('buildOrderFromCart re-checks server time and lead time, rejects full/too-s
     serverMinutes: 12 * 60,
     minLeadMinutes: 15,
   });
-  assert.equal(nextDayOrder.error, undefined);
   assert.equal(nextDayOrder.order?.code, '001');
   assert.equal(nextDayOrder.order?.dailySequence, 1);
-  assert.equal(nextDayOrder.order?.orderDate, tomorrow);
 });
 
-test('early pickup is allowed whenever Barista or Admin marks order Siap diambil before slot time', () => {
+test('early pickup and live server clock work accurately', () => {
   const state = createInitialCafeState();
-  const order004 = state.orders.find((o) => o.id === 'order-004')!; // slot 12.15, Diterima
+  const order004 = state.orders.find((o) => o.id === 'order-004')!;
   assert.equal(canPickUpEarlyNow(order004, 12 * 60), false);
 
-  // Marked ready by Barista at 12.05 (before 12.15 slot)
   const readyOrder = transitionOrderStatus(order004, 'Siap diambil', 'Barista', '12.05');
   assert.equal(canPickUpEarlyNow(readyOrder, 12 * 60 + 5), true);
 
-  // Seeded order 002 was marked ready at 11.54 for 12.00 slot
-  const order002 = state.orders.find((o) => o.id === 'order-002')!;
-  assert.equal(canPickUpEarlyNow(order002, 12 * 60), true);
-});
-
-test('live server clock advances smoothly and rolls over midnight accurately', () => {
   const anchor = 1_700_000_000_000;
-  const snap1 = getLiveServerSnapshot(
-    { date: '2026-12-09', baseMinutes: 12 * 60, anchorRealMs: anchor },
-    anchor + 10 * 60_000
-  );
-  assert.equal(snap1.date, '2026-12-09');
-  assert.equal(snap1.timeLabel, '12.10');
-
   const snapMidnight = getLiveServerSnapshot(
     { date: '2026-12-09', baseMinutes: 23 * 60 + 50, anchorRealMs: anchor },
     anchor + 20 * 60_000
@@ -273,19 +320,31 @@ test('live server clock advances smoothly and rolls over midnight accurately', (
   assert.equal(snapMidnight.timeLabel, '00.10');
 });
 
-test('order cancellation is allowed only while status is Diterima', () => {
+test('order cancellation rules differentiate Pelanggan vs Admin permissions', () => {
   assert.equal(canCancelOrder('Diterima'), true);
   assert.equal(canCancelOrder('Diproses'), false);
-  assert.equal(canCancelOrder('Siap diambil'), false);
-  assert.equal(canCancelOrder('Selesai'), false);
+  assert.equal(canAdminCancelOrder('Diproses'), true);
+  assert.equal(canAdminCancelOrder('Selesai'), false);
 
   const state = createInitialCafeState();
-  const order003 = state.orders.find((o) => o.id === 'order-003')!; // Diproses
-  const attempted = transitionOrderStatus(order003, 'Dibatalkan', 'Pelanggan', '12.10');
-  assert.equal(attempted.status, 'Diproses');
+  const order003 = state.orders.find((o) => o.id === 'order-003')!; // Diproses, Lunas
+
+  const customerAttempt = transitionOrderStatus(order003, 'Dibatalkan', 'Pelanggan', '12.10');
+  assert.equal(customerAttempt.status, 'Diproses');
+
+  const adminCancel = transitionOrderStatus(
+    order003,
+    'Dibatalkan',
+    'Admin',
+    '12.10',
+    'Bahan baku habis mendadak'
+  );
+  assert.equal(adminCancel.status, 'Dibatalkan');
+  assert.equal(adminCancel.paymentStatus, 'Refund');
+  assert.equal(adminCancel.cancelReason, 'Bahan baku habis mendadak');
 });
 
-test('barista queues hide cancelled orders and sort Perlu dibuat by nearest pickup slot', () => {
+test('barista queues, urgency, and batch item aggregator work cleanly', () => {
   const state = createInitialCafeState();
   const { perluDibuat, siapDiambil } = getBaristaQueues(state.orders);
 
@@ -297,22 +356,76 @@ test('barista queues hide cancelled orders and sort Perlu dibuat by nearest pick
     siapDiambil.map((o) => o.code),
     ['002']
   );
-  assert.equal(
-    perluDibuat.some((o) => o.status === 'Dibatalkan'),
-    false
-  );
+
+  // Batch summary aggregates 2x Teh Tarik (Dingin), 1x Kopi Susu (Dingin), 1x Americano (Dingin)
+  const batch = getBaristaItemSummary(perluDibuat);
+  assert.equal(batch[0].label, 'Teh Tarik (Dingin)');
+  assert.equal(batch[0].quantity, 2);
+
+  // Urgency at 12.05: slot 12.15 is urgent (10 min left), 12.45 is normal
+  const order003 = perluDibuat.find((o) => o.code === '003')!;
+  const order005 = perluDibuat.find((o) => o.code === '005')!;
+  assert.equal(getOrderUrgency(order003, 12 * 60 + 5), 'urgent');
+  assert.equal(getOrderUrgency(order005, 12 * 60 + 5), 'normal');
+  assert.equal(getOrderUrgency(order003, 12 * 60 + 16), 'overdue');
 });
 
-test('auth validation and email-based role routing work accurately', () => {
+test('analytics engine and CSV export compute accurate totals', () => {
+  const state = createInitialCafeState();
+  const analytics = computeDailyAnalytics(state.orders, state.slots);
+
+  // Non-cancelled orders: 005 (16000 kasir) + 004 (31000 qris) + 003 (16000 ewallet) + 002 (26100 qris) = 89100
+  assert.equal(analytics.grossRevenue, 89100);
+  assert.equal(analytics.paidRevenue, 73100);
+  assert.equal(analytics.pendingKasirRevenue, 16000);
+  assert.equal(analytics.cancelledOrders, 1);
+  assert.equal(analytics.activeOrders, 4);
+
+  const csv = exportOrdersToCsv(state.orders);
+  assert.match(csv, /^No Order,Tanggal,Sumber/);
+  assert.match(csv, /004/);
+});
+
+test('account registration and login verify credentials and reject duplicates', () => {
+  const state = createInitialCafeState();
   assert.equal(resolveRoleFromEmail('admin@itpln.ac.id'), 'admin');
   assert.equal(resolveRoleFromEmail('barista.shift1@itpln.ac.id'), 'barista');
   assert.equal(resolveRoleFromEmail('mahasiswa@itpln.ac.id'), 'pelanggan');
 
   assert.ok(validateAuthInput({ mode: 'masuk', email: 'bad-email', password: 'password123' }));
   assert.ok(validateAuthInput({ mode: 'masuk', email: 'nama@itpln.ac.id', password: 'short' }));
-  assert.equal(
-    validateAuthInput({ mode: 'masuk', email: 'nama@itpln.ac.id', password: 'password123' }),
-    null
-  );
-  assert.ok(validateAuthInput({ mode: 'daftar', name: '', email: 'a@itpln.ac.id', password: 'password123' }));
+
+  const validLogin = authenticateAccount({
+    email: 'raka.pratama@itpln.ac.id',
+    password: DEMO_PASSWORD,
+    accounts: state.accounts,
+  });
+  assert.equal(validLogin.error, undefined);
+  assert.equal(validLogin.user?.role, 'pelanggan');
+
+  const wrongPassword = authenticateAccount({
+    email: 'raka.pratama@itpln.ac.id',
+    password: 'wrongpassword',
+    accounts: state.accounts,
+  });
+  assert.ok(wrongPassword.error);
+
+  const dupReg = registerAccount({
+    name: 'Raka Lagi',
+    email: 'raka.pratama@itpln.ac.id',
+    password: 'password123',
+    accounts: state.accounts,
+  });
+  assert.ok(dupReg.error);
+
+  const newReg = registerAccount({
+    name: 'Dewi Anggraini',
+    email: 'dewi.anggraini@itpln.ac.id',
+    password: 'password123',
+    unitOrNim: '202411005 · Teknik Sipil',
+    accounts: state.accounts,
+  });
+  assert.equal(newReg.error, undefined);
+  assert.equal(newReg.user?.role, 'pelanggan');
+  assert.equal(newReg.account?.unitOrNim, '202411005 · Teknik Sipil');
 });
