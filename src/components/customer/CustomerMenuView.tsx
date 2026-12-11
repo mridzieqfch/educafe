@@ -19,6 +19,7 @@ import {
   formatRupiah,
   getTotalQtyInCartForProduct,
   getUnitPriceWithAddons,
+  getVariantBasePrice,
 } from '../../domain/cafeLogic';
 import { DEFAULT_CUSTOMER_ORDER_ID } from '../../domain/seedData';
 import type { MenuItem } from '../../domain/types';
@@ -95,7 +96,8 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
       .map((entry) => {
         const product = map.get(entry.menuItemId);
         if (!product) return null;
-        const unitPrice = getUnitPriceWithAddons(product.price, entry.addons);
+        const basePrice = getVariantBasePrice(product, entry.temperature);
+        const unitPrice = getUnitPriceWithAddons(basePrice, entry.addons);
         return { entry, product, unitPrice };
       })
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
@@ -291,6 +293,11 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
                               Favorit
                             </span>
                           )}
+                          {item.isNew && !isOutOfStock && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#E0F2FE] text-[#0369A1] text-[10px] font-bold">
+                              New
+                            </span>
+                          )}
                         </div>
 
                         {item.description && (
@@ -328,10 +335,30 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
                           )}
                         </p>
 
-                        <div className="mt-1.5 flex items-center gap-3">
-                          <p className="text-sm sm:text-[15px] font-bold text-[#12211B] tabular-nums">
-                            {formatRupiah(item.price)}
-                          </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          {item.variantPrices &&
+                          Object.keys(item.variantPrices).length > 1 ? (
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
+                              {Object.entries(item.variantPrices).map(([label, vPrice]) => (
+                                <span
+                                  key={label}
+                                  className="px-2 py-0.5 rounded-md bg-[#F2F7F4] border border-[#DFECE5] text-[#12211B] font-semibold"
+                                >
+                                  <span className="text-[#52665E] font-medium">{label}</span>{' '}
+                                  {formatRupiah(vPrice)}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-sm sm:text-[15px] font-bold text-[#12211B] tabular-nums">
+                              {formatRupiah(item.price)}
+                              {item.temperatureOptions?.length === 1 && (
+                                <span className="ml-1.5 text-xs font-medium text-[#52665E]">
+                                  ({item.temperatureOptions[0]})
+                                </span>
+                              )}
+                            </p>
+                          )}
                           {!isOutOfStock && (
                             <button
                               type="button"
@@ -342,7 +369,7 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
                               className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F6B54] hover:underline"
                             >
                               <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
-                              {hasCustomOptions ? 'Atur varian' : 'Catatan'}
+                              {hasCustomOptions ? 'Pilih varian / add-on' : 'Catatan'}
                             </button>
                           )}
                         </div>

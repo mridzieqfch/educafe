@@ -4,6 +4,7 @@ import {
   formatRupiah,
   getDefaultCustomization,
   getUnitPriceWithAddons,
+  getVariantBasePrice,
 } from '../../domain/cafeLogic';
 import type { ItemCustomization, MenuItem, SelectedAddon } from '../../domain/types';
 
@@ -28,7 +29,8 @@ export function MenuCustomizeModal({
   const [quantity, setQuantity] = useState(1);
 
   const maxAddable = Math.max(0, item.stock - alreadyInCartQty);
-  const unitPrice = getUnitPriceWithAddons(item.price, selectedAddons);
+  const basePrice = getVariantBasePrice(item, temperature);
+  const unitPrice = getUnitPriceWithAddons(basePrice, selectedAddons);
   const totalPrice = unitPrice * quantity;
 
   const toggleAddon = (addon: SelectedAddon) => {
@@ -94,22 +96,36 @@ export function MenuCustomizeModal({
         <form onSubmit={handleSubmit} className="overflow-y-auto px-6 py-5 space-y-5">
           {item.temperatureOptions && item.temperatureOptions.length > 0 && (
             <div>
-              <p className="text-sm font-bold text-[#12211B] mb-2">Pilihan suhu</p>
-              <div className="grid grid-cols-2 gap-2.5">
+              <p className="text-sm font-bold text-[#12211B] mb-2">
+                Pilihan sajian &amp; ukuran
+              </p>
+              <div
+                className={`grid gap-2.5 ${
+                  item.temperatureOptions.length >= 3
+                    ? 'grid-cols-3'
+                    : item.temperatureOptions.length === 2
+                      ? 'grid-cols-2'
+                      : 'grid-cols-1'
+                }`}
+              >
                 {item.temperatureOptions.map((opt) => {
                   const active = temperature === opt;
+                  const optPrice = getVariantBasePrice(item, opt);
                   return (
                     <button
                       key={opt}
                       type="button"
                       onClick={() => setTemperature(opt)}
-                      className={`h-11 rounded-xl text-sm font-semibold border transition-all focus-ring-green ${
+                      className={`py-2.5 px-3 rounded-xl border transition-all focus-ring-green flex flex-col items-center justify-center ${
                         active
                           ? 'bg-[#E5F2EC] border-[#0F6B54] text-[#0F6B54]'
                           : 'bg-white border-[#DCE5DF] text-[#344940] hover:border-[#0F6B54]'
                       }`}
                     >
-                      {opt}
+                      <span className="text-sm font-bold">{opt}</span>
+                      <span className="text-[11px] font-semibold tabular-nums opacity-85 mt-0.5">
+                        {formatRupiah(optPrice)}
+                      </span>
                     </button>
                   );
                 })}

@@ -25,6 +25,7 @@ import {
   getSlotAvailability,
   getSlotRemaining,
   getSlotUsedCount,
+  getVariantBasePrice,
   isSlotFull,
   isValidSlotInterval,
   reconcileCartWithMenu,
@@ -126,31 +127,36 @@ test('seeded pickup slots match expected initial occupancy, closed/store state, 
   assert.equal(updatedOrders.find((o) => o.id === 'order-004')?.paymentStatus, 'Refund');
 });
 
-test('cart enforces shared stock across customized variants and computes addon pricing', () => {
+test('cart enforces shared stock across Iced/Hot/1 Liter variants and computes variant + addon pricing', () => {
   const state = createInitialCafeState();
-  const matcha = state.menuItems.find((m) => m.id === 'menu-matcha-latte')!; // stock 3, price 18000
-  const cokelatPanas = state.menuItems.find((m) => m.id === 'menu-cokelat-panas')!; // stock 0
+  const matcha = state.menuItems.find((m) => m.id === 'menu-matcha-latte')!; // stock 3, Iced 17k, Hot 15k, 1L 80k
+  const danish = state.menuItems.find((m) => m.id === 'menu-danish-chocolate')!; // stock 0
 
-  let cart = addItemToCart([], cokelatPanas);
+  assert.equal(state.menuItems.length, 43);
+  assert.equal(getVariantBasePrice(matcha, 'Iced'), 17000);
+  assert.equal(getVariantBasePrice(matcha, 'Hot'), 15000);
+  assert.equal(getVariantBasePrice(matcha, '1 Liter'), 80000);
+
+  let cart = addItemToCart([], danish);
   assert.equal(cart.length, 0, 'out-of-stock item cannot be added');
 
-  // Add 2x Matcha Dingin + Oat Milk (+5000 -> 23000 each)
+  // Add 2x Matcha Iced (17000) + Whip Cream (+5000) = 22000 each
   cart = addItemToCart(
     cart,
     matcha,
     {
-      temperature: 'Dingin',
+      temperature: 'Iced',
       sugarLevel: 'Less Sugar',
-      addons: [{ id: 'oat-milk', name: 'Ganti Oat Milk', price: 5000 }],
+      addons: [{ id: 'addon-whip-cream', name: 'Whip Cream', price: 5000 }],
     },
     2
   );
-  // Add 2x Matcha Panas -> should be clamped to 1 because shared stock is 3!
+  // Add 2x Matcha 1 Liter (80000) -> clamped to 1 because shared stock is 3!
   cart = addItemToCart(
     cart,
     matcha,
     {
-      temperature: 'Panas',
+      temperature: '1 Liter',
       sugarLevel: 'Normal',
       addons: [],
     },
@@ -159,7 +165,7 @@ test('cart enforces shared stock across customized variants and computes addon p
 
   assert.equal(cart.length, 2);
   assert.equal(calculateCartItemCount(cart), 3);
-  assert.equal(calculateCartTotal(cart, state.menuItems), 2 * 23000 + 1 * 18000);
+  assert.equal(calculateCartTotal(cart, state.menuItems), 2 * 22000 + 1 * 80000);
 
   // Reconcile when Admin drops stock to 2
   const updatedMenu = state.menuItems.map((m) =>
@@ -201,7 +207,8 @@ test('buildOrderFromCart validates server time, store status, vouchers, payment 
   const slot1245 = state.slots.find((s) => s.startTime === '12.45')!;
   const today = state.orderSequenceDate;
 
-  const cart = addItemToCart([], state.menuItems[0], undefined, 2); // 2x Kopi Susu = 30.000
+  const eduCoffee = state.menuItems.find((m) => m.id === 'menu-edu-coffee')!;
+  const cart = addItemToCart([], eduCoffee, { temperature: 'Hot' }, 2); // 2x Edu Coffee Hot = 30.000
 
   // Store closed rejects online order
   const closedFailed = buildOrderFromCart({
@@ -357,9 +364,9 @@ test('barista queues, urgency, and batch item aggregator work cleanly', () => {
     ['002']
   );
 
-  // Batch summary aggregates 2x Teh Tarik (Dingin), 1x Kopi Susu (Dingin), 1x Americano (Dingin)
+  // Batch summary aggregates 2x Thai Tea (Iced), 1x Edu Coffee (Iced), 1x Americano (Iced)
   const batch = getBaristaItemSummary(perluDibuat);
-  assert.equal(batch[0].label, 'Teh Tarik (Dingin)');
+  assert.equal(batch[0].label, 'Thai Tea (Iced)');
   assert.equal(batch[0].quantity, 2);
 
   // Urgency at 12.05: slot 12.15 is urgent (10 min left), 12.45 is normal
@@ -374,10 +381,10 @@ test('analytics engine and CSV export compute accurate totals', () => {
   const state = createInitialCafeState();
   const analytics = computeDailyAnalytics(state.orders, state.slots);
 
-  // Non-cancelled orders: 005 (16000 kasir) + 004 (31000 qris) + 003 (16000 ewallet) + 002 (26100 qris) = 89100
-  assert.equal(analytics.grossRevenue, 89100);
-  assert.equal(analytics.paidRevenue, 73100);
-  assert.equal(analytics.pendingKasirRevenue, 16000);
+  // Non-cancelled orders: 005 (17000 kasir) + 004 (34000 qris) + 003 (18000 ewallet) + 002 (23400 qris) = 92400
+  assert.equal(analytics.grossRevenue, 92400);
+  assert.equal(analytics.paidRevenue, 75400);
+  assert.equal(analytics.pendingKasirRevenue, 17000);
   assert.equal(analytics.cancelledOrders, 1);
   assert.equal(analytics.activeOrders, 4);
 

@@ -36,10 +36,14 @@ export function AdminMenuView() {
   const [formName, setFormName] = useState('');
   const [formCategory, setFormCategory] = useState(state.categories[0] ?? 'Kopi');
   const [formPrice, setFormPrice] = useState('15000');
+  const [formIcedPrice, setFormIcedPrice] = useState('');
+  const [formHotPrice, setFormHotPrice] = useState('');
+  const [formLiterPrice, setFormLiterPrice] = useState('');
   const [formStock, setFormStock] = useState('10');
   const [formDescription, setFormDescription] = useState('');
   const [formPrepMinutes, setFormPrepMinutes] = useState('4');
   const [formBestSeller, setFormBestSeller] = useState(false);
+  const [formIsNew, setFormIsNew] = useState(false);
   const [formDrinkOptions, setFormDrinkOptions] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -57,14 +61,20 @@ export function AdminMenuView() {
     setEditingItem(null);
     setFormName('');
     const defaultCat =
-      selectedCategory !== 'Semua' ? selectedCategory : state.categories[0] ?? 'Kopi';
+      selectedCategory !== 'Semua' ? selectedCategory : state.categories[0] ?? 'Coffee';
     setFormCategory(defaultCat);
-    setFormPrice('15000');
+    setFormPrice('17000');
+    setFormIcedPrice('');
+    setFormHotPrice('');
+    setFormLiterPrice('');
     setFormStock('10');
     setFormDescription('');
     setFormPrepMinutes('4');
     setFormBestSeller(false);
-    setFormDrinkOptions(defaultCat.toLowerCase() !== 'makanan');
+    setFormIsNew(false);
+    setFormDrinkOptions(
+      ['coffee', 'non coffee', 'tea'].includes(defaultCat.toLowerCase())
+    );
     setFormError(null);
     setModalOpen(true);
   };
@@ -74,10 +84,20 @@ export function AdminMenuView() {
     setFormName(item.name);
     setFormCategory(item.category);
     setFormPrice(String(item.price));
+    setFormIcedPrice(
+      item.variantPrices?.['Iced'] !== undefined ? String(item.variantPrices['Iced']) : ''
+    );
+    setFormHotPrice(
+      item.variantPrices?.['Hot'] !== undefined ? String(item.variantPrices['Hot']) : ''
+    );
+    setFormLiterPrice(
+      item.variantPrices?.['1 Liter'] !== undefined ? String(item.variantPrices['1 Liter']) : ''
+    );
     setFormStock(String(item.stock));
     setFormDescription(item.description ?? '');
     setFormPrepMinutes(String(item.prepMinutes ?? 4));
     setFormBestSeller(Boolean(item.isBestSeller));
+    setFormIsNew(Boolean(item.isNew));
     setFormDrinkOptions(Boolean(item.temperatureOptions?.length));
     setFormError(null);
     setModalOpen(true);
@@ -85,14 +105,34 @@ export function AdminMenuView() {
 
   const handleSaveProduct = (event: React.FormEvent) => {
     event.preventDefault();
+    const variantPrices: Record<string, number> = {};
+    if (formDrinkOptions) {
+      const icedNum = Number(formIcedPrice);
+      const hotNum = Number(formHotPrice);
+      const literNum = Number(formLiterPrice);
+      if (formIcedPrice.trim() && Number.isFinite(icedNum) && icedNum > 0) {
+        variantPrices['Iced'] = Math.round(icedNum);
+      }
+      if (formHotPrice.trim() && Number.isFinite(hotNum) && hotNum > 0) {
+        variantPrices['Hot'] = Math.round(hotNum);
+      }
+      if (formLiterPrice.trim() && Number.isFinite(literNum) && literNum > 0) {
+        variantPrices['1 Liter'] = Math.round(literNum);
+      }
+    }
+    const basePrice =
+      variantPrices['Iced'] ?? variantPrices['Hot'] ?? variantPrices['1 Liter'] ?? Number(formPrice);
+
     const payload = {
       name: formName,
       category: formCategory,
-      price: Number(formPrice),
+      price: basePrice,
+      variantPrices: Object.keys(variantPrices).length > 0 ? variantPrices : undefined,
       stock: Number(formStock),
       description: formDescription,
       prepMinutes: Number(formPrepMinutes) || 4,
       isBestSeller: formBestSeller,
+      isNew: formIsNew,
       hasDrinkOptions: formDrinkOptions,
     };
     const result = editingItem
@@ -337,7 +377,19 @@ export function AdminMenuView() {
                           </td>
 
                           <td className="py-4 px-3 text-sm font-semibold text-[#141E30] tabular-nums whitespace-nowrap">
-                            {formatRupiah(item.price)}
+                            {item.variantPrices &&
+                            Object.keys(item.variantPrices).length > 1 ? (
+                              <div className="space-y-0.5 text-xs">
+                                {Object.entries(item.variantPrices).map(([label, vPrice]) => (
+                                  <div key={label}>
+                                    <span className="text-[#5B6B82]">{label}:</span>{' '}
+                                    <span>{formatRupiah(vPrice)}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              formatRupiah(item.price)
+                            )}
                           </td>
 
                           <td className="py-4 px-3 whitespace-nowrap">
@@ -571,6 +623,61 @@ export function AdminMenuView() {
                 </div>
               </div>
 
+              {formDrinkOptions && (
+                <div className="rounded-xl bg-[#F6F8FB] border border-[#E6ECF5] p-3.5 space-y-2.5">
+                  <p className="text-xs font-bold text-[#1E2B42]">
+                    Harga per varian sajian (kosongkan jika tidak tersedia)
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor="price-iced" className="block text-[11px] font-semibold text-[#5B6B82] mb-1">
+                        Iced (Rp)
+                      </label>
+                      <input
+                        id="price-iced"
+                        type="number"
+                        min={0}
+                        step={500}
+                        value={formIcedPrice}
+                        onChange={(e) => setFormIcedPrice(e.target.value)}
+                        placeholder="-"
+                        className="w-full h-9 px-2.5 rounded-lg border border-[#D4DFEE] bg-white text-xs tabular-nums text-[#141E30]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="price-hot" className="block text-[11px] font-semibold text-[#5B6B82] mb-1">
+                        Hot (Rp)
+                      </label>
+                      <input
+                        id="price-hot"
+                        type="number"
+                        min={0}
+                        step={500}
+                        value={formHotPrice}
+                        onChange={(e) => setFormHotPrice(e.target.value)}
+                        placeholder="-"
+                        className="w-full h-9 px-2.5 rounded-lg border border-[#D4DFEE] bg-white text-xs tabular-nums text-[#141E30]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="price-liter" className="block text-[11px] font-semibold text-[#5B6B82] mb-1">
+                        1 Liter (Rp)
+                      </label>
+                      <input
+                        id="price-liter"
+                        type="number"
+                        min={0}
+                        step={1000}
+                        value={formLiterPrice}
+                        onChange={(e) => setFormLiterPrice(e.target.value)}
+                        placeholder="-"
+                        className="w-full h-9 px-2.5 rounded-lg border border-[#D4DFEE] bg-white text-xs tabular-nums text-[#141E30]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-4 pt-1">
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E2B42] cursor-pointer">
                   <input
@@ -579,7 +686,7 @@ export function AdminMenuView() {
                     onChange={(e) => setFormDrinkOptions(e.target.checked)}
                     className="rounded border-[#C7D3E5] text-[#294D9E]"
                   />
-                  Aktifkan opsi Suhu &amp; Gula
+                  Opsi Iced / Hot / 1 Liter
                 </label>
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E2B42] cursor-pointer">
                   <input
@@ -588,7 +695,16 @@ export function AdminMenuView() {
                     onChange={(e) => setFormBestSeller(e.target.checked)}
                     className="rounded border-[#C7D3E5] text-[#294D9E]"
                   />
-                  Tandai sebagai Favorit
+                  Favorit
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E2B42] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formIsNew}
+                    onChange={(e) => setFormIsNew(e.target.checked)}
+                    className="rounded border-[#C7D3E5] text-[#294D9E]"
+                  />
+                  Menu Baru (New)
                 </label>
               </div>
 

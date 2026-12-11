@@ -38,12 +38,15 @@ export interface MenuItem {
   name: string;
   category: string;
   price: number;
+  /** Optional per-variant base prices, e.g. { Iced: 17000, Hot: 15000, '1 Liter': 80000 } */
+  variantPrices?: Record<string, number>;
   stock: number;
   monogram: string;
   description?: string;
   prepMinutes?: number;
   isActive?: boolean;
   isBestSeller?: boolean;
+  isNew?: boolean;
   temperatureOptions?: string[];
   sugarOptions?: string[];
   addons?: MenuAddon[];

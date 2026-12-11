@@ -330,6 +330,16 @@ export function buildCartItemKey(
   return `${menuItemId}|t:${temp}|s:${sugar}|a:${addonIds}|n:${note}`;
 }
 
+export function getVariantBasePrice(
+  product: MenuItem,
+  temperature?: string
+): number {
+  if (temperature && product.variantPrices && product.variantPrices[temperature] !== undefined) {
+    return product.variantPrices[temperature];
+  }
+  return product.price;
+}
+
 export function getUnitPriceWithAddons(
   basePrice: number,
   addons?: SelectedAddon[]
@@ -360,7 +370,8 @@ export function calculateCartTotal(cart: CartItem[], menuItems: MenuItem[]): num
   return cart.reduce((sum, entry) => {
     const product = itemMap.get(entry.menuItemId);
     if (!product) return sum;
-    const unitPrice = getUnitPriceWithAddons(product.price, entry.addons);
+    const basePrice = getVariantBasePrice(product, entry.temperature);
+    const unitPrice = getUnitPriceWithAddons(basePrice, entry.addons);
     return sum + unitPrice * entry.quantity;
   }, 0);
 }
@@ -670,12 +681,13 @@ export function buildOrderFromCart(params: {
 
   const lineItems: OrderLineItem[] = cart.map((entry) => {
     const product = itemMap.get(entry.menuItemId)!;
-    const unitPrice = getUnitPriceWithAddons(product.price, entry.addons);
+    const basePrice = getVariantBasePrice(product, entry.temperature);
+    const unitPrice = getUnitPriceWithAddons(basePrice, entry.addons);
     return {
       lineKey: entry.key || buildCartItemKey(product.id, entry),
       menuItemId: product.id,
       name: product.name,
-      basePrice: product.price,
+      basePrice,
       price: unitPrice,
       quantity: entry.quantity,
       temperature: entry.temperature,

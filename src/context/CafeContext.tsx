@@ -51,11 +51,11 @@ import type {
   Voucher,
 } from '../domain/types';
 
-const STORAGE_KEY = 'educafe_itpln_state_v3';
+const STORAGE_KEY = 'educafe_itpln_state_v4';
 const USER_STORAGE_KEY = 'educafe_itpln_user_v2';
-const CART_STORAGE_KEY = 'educafe_itpln_cart_v2';
+const CART_STORAGE_KEY = 'educafe_itpln_cart_v3';
 const SOUND_STORAGE_KEY = 'educafe_itpln_sound_v1';
-const BROADCAST_CHANNEL_NAME = 'educafe_itpln_sync_v3';
+const BROADCAST_CHANNEL_NAME = 'educafe_itpln_sync_v4';
 
 export interface PlaceOrderInput {
   slotId: string;
@@ -76,11 +76,13 @@ export interface MenuItemFormInput {
   name: string;
   category: string;
   price: number;
+  variantPrices?: Record<string, number>;
   stock: number;
   description?: string;
   prepMinutes?: number;
   isActive?: boolean;
   isBestSeller?: boolean;
+  isNew?: boolean;
   hasDrinkOptions?: boolean;
   addons?: MenuAddon[];
 }
@@ -1125,21 +1127,35 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
       }
       const isDrink =
         input.hasDrinkOptions ??
-        (input.category.toLowerCase().includes('kopi') ||
+        (input.category.toLowerCase().includes('coffee') ||
+          input.category.toLowerCase().includes('tea') ||
+          input.category.toLowerCase().includes('kopi') ||
           input.category.toLowerCase().includes('minum'));
+
+      const cleanedVariantPrices =
+        input.variantPrices && Object.keys(input.variantPrices).length > 0
+          ? input.variantPrices
+          : undefined;
+      const tempOptions = cleanedVariantPrices
+        ? Object.keys(cleanedVariantPrices)
+        : isDrink
+          ? ['Iced', 'Hot']
+          : undefined;
 
       const newProduct: MenuItem = {
         id: `menu-${Date.now()}`,
         name: cleanedName,
         category: input.category,
         price: Math.round(input.price),
+        variantPrices: cleanedVariantPrices,
         stock: Math.round(input.stock),
         monogram: cleanedName.charAt(0).toUpperCase(),
         description: input.description?.trim() || undefined,
         prepMinutes: input.prepMinutes ? Math.max(1, Math.round(input.prepMinutes)) : 4,
         isActive: input.isActive ?? true,
         isBestSeller: input.isBestSeller ?? false,
-        temperatureOptions: isDrink ? ['Dingin', 'Panas'] : undefined,
+        isNew: input.isNew ?? false,
+        temperatureOptions: tempOptions,
         sugarOptions: isDrink ? ['Normal', 'Less Sugar', 'No Sugar'] : undefined,
         addons: input.addons ?? [],
       };
@@ -1170,11 +1186,23 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
             input.hasDrinkOptions !== undefined
               ? input.hasDrinkOptions
               : Boolean(item.temperatureOptions?.length);
+          const nextVariantPrices =
+            input.variantPrices && Object.keys(input.variantPrices).length > 0
+              ? input.variantPrices
+              : keepDrinkOpts
+                ? item.variantPrices
+                : undefined;
+          const nextTempOptions = nextVariantPrices
+            ? Object.keys(nextVariantPrices)
+            : keepDrinkOpts
+              ? item.temperatureOptions ?? ['Iced', 'Hot']
+              : undefined;
           return {
             ...item,
             name: cleanedName,
             category: input.category,
             price: Math.round(input.price),
+            variantPrices: nextVariantPrices,
             stock: Math.round(input.stock),
             monogram: cleanedName.charAt(0).toUpperCase(),
             description: input.description?.trim() || undefined,
@@ -1183,9 +1211,8 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
               : item.prepMinutes,
             isActive: input.isActive ?? item.isActive ?? true,
             isBestSeller: input.isBestSeller ?? item.isBestSeller ?? false,
-            temperatureOptions: keepDrinkOpts
-              ? item.temperatureOptions ?? ['Dingin', 'Panas']
-              : undefined,
+            isNew: input.isNew ?? item.isNew ?? false,
+            temperatureOptions: nextTempOptions,
             sugarOptions: keepDrinkOpts
               ? item.sugarOptions ?? ['Normal', 'Less Sugar', 'No Sugar']
               : undefined,

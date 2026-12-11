@@ -26,6 +26,7 @@ import {
   getSlotAvailability,
   getTotalQtyInCartForProduct,
   getUnitPriceWithAddons,
+  getVariantBasePrice,
   sortPickupSlots,
 } from '../../domain/cafeLogic';
 import type { PaymentMethod } from '../../domain/types';
@@ -133,7 +134,8 @@ export function CustomerCartView({
       .map((entry) => {
         const product = map.get(entry.menuItemId);
         if (!product) return null;
-        const unitPrice = getUnitPriceWithAddons(product.price, entry.addons);
+        const basePrice = getVariantBasePrice(product, entry.temperature);
+        const unitPrice = getUnitPriceWithAddons(basePrice, entry.addons);
         const totalProductInCart = getTotalQtyInCartForProduct(cart, product.id);
         return { entry, product, unitPrice, totalProductInCart };
       })
