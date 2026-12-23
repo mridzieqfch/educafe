@@ -1,18 +1,4 @@
-export type UserRole = 'pelanggan' | 'admin' | 'barista';
-
-export interface AuthUser {
-  name: string;
-  email: string;
-  role: UserRole;
-  unitOrNim?: string;
-  phone?: string;
-}
-
-export interface RegisteredAccount extends AuthUser {
-  id: string;
-  password: string;
-  createdAt: number;
-}
+export type UserRole = 'pelanggan' | 'barista' | 'admin';
 
 export type OrderStatus =
   | 'Diterima'
@@ -21,11 +7,20 @@ export type OrderStatus =
   | 'Selesai'
   | 'Dibatalkan';
 
-export type PaymentMethod = 'qris' | 'kasir' | 'ewallet';
+export type PaymentMethod = 'qris' | 'ewallet' | 'kasir';
+
+export type EwalletProvider = 'GoPay' | 'OVO' | 'DANA' | 'ShopeePay';
 
 export type PaymentStatus = 'Lunas' | 'Bayar di Kasir' | 'Refund';
 
 export type OrderSource = 'online' | 'kasir';
+
+export type PickupType = 'sekarang' | 'terjadwal';
+
+export interface CustomerProfile {
+  name: string;
+  unitOrNim: string;
+}
 
 export interface MenuAddon {
   id: string;
@@ -38,17 +33,16 @@ export interface MenuItem {
   name: string;
   category: string;
   price: number;
-  /** Optional per-variant base prices, e.g. { Iced: 17000, Hot: 15000, '1 Liter': 80000 } */
   variantPrices?: Record<string, number>;
   stock: number;
-  monogram: string;
   description?: string;
-  prepMinutes?: number;
-  isActive?: boolean;
+  prepMinutes: number;
+  isActive: boolean;
   isBestSeller?: boolean;
   isNew?: boolean;
   temperatureOptions?: string[];
   sugarOptions?: string[];
+  iceOptions?: string[];
   addons?: MenuAddon[];
 }
 
@@ -61,6 +55,7 @@ export interface SelectedAddon {
 export interface ItemCustomization {
   temperature?: string;
   sugarLevel?: string;
+  iceLevel?: string;
   addons?: SelectedAddon[];
   note?: string;
 }
@@ -82,24 +77,22 @@ export interface Voucher {
   isActive: boolean;
 }
 
-export interface PickupSlot {
+export interface DynamicPickupSlot {
   id: string;
-  dateLabel: string; // e.g., "Hari ini", "Besok"
-  startTime: string; // 15-minute interval, e.g., "12.00", "12.15"
+  timeLabel: string; // e.g., "14.30"
+  minutesFromMidnight: number;
+  offsetMinutes: number; // +15, +30, etc.
   capacity: number;
-  /**
-   * Offline / walk-in baseline bookings outside the online queue
-   * so slot occupancy reflects realistic campus cafe load.
-   */
-  baseBookings: number;
-  /** Admin can temporarily close a slot without deleting it. */
-  isClosed?: boolean;
+  used: number;
+  remaining: number;
+  isFull: boolean;
 }
 
 export interface OrderLineItem extends ItemCustomization {
   lineKey: string;
   menuItemId: string;
   name: string;
+  category: string;
   basePrice: number;
   price: number; // unit price including add-ons
   quantity: number;
@@ -107,7 +100,7 @@ export interface OrderLineItem extends ItemCustomization {
 
 export interface OrderStatusHistoryEntry {
   status: OrderStatus;
-  time: string; // e.g., "11.58"
+  time: string;
   actor: 'Sistem' | 'Admin' | 'Barista' | 'Pelanggan';
   note?: string;
 }
@@ -120,27 +113,28 @@ export interface OrderRating {
 
 export interface Order {
   id: string;
-  /** Easy-to-read daily order number, e.g. "001", resetting to "001" every day. */
+  /** Short readable queue number, e.g. "A-004" */
   code: string;
-  /** 4-digit pickup verification PIN shown on customer ticket. */
+  /** 4-digit pickup verification PIN */
   pickupPin: string;
-  /** YYYY-MM-DD server date when the order was created. */
-  orderDate: string;
-  /** Numeric daily sequence starting at 1 each day. */
   dailySequence: number;
   source: OrderSource;
   customerName: string;
-  customerEmail: string;
   customerUnit?: string;
-  slotId: string;
-  slotTime: string;
-  slotDateLabel: string;
+  pickupType: PickupType;
+  /** e.g. "Secepatnya (~5 mnt)" or "14.30 WIB" */
+  pickupLabel: string;
+  /** Target slot time string for sorting, e.g. "14.30" */
+  pickupTime: string;
+  /** Estimated wait minutes when ordered (for FlexSim comparison metrics) */
+  estimatedWaitMinutes: number;
   items: OrderLineItem[];
   subtotal: number;
   discount: number;
   voucherCode?: string;
   total: number;
   paymentMethod: PaymentMethod;
+  ewalletProvider?: EwalletProvider;
   paymentStatus: PaymentStatus;
   orderNote?: string;
   status: OrderStatus;
@@ -156,35 +150,15 @@ export interface StoreStatus {
   openHoursLabel: string;
 }
 
-/**
- * Simulated authoritative server clock used for slot lead-time validation,
- * order timestamps, and daily order-number resets.
- */
-export interface ServerClockConfig {
-  /** YYYY-MM-DD date on the server. */
-  date: string;
-  /** Base minutes from midnight (0..1439) at anchorRealMs. */
-  baseMinutes: number;
-  /** Real epoch ms when baseMinutes was set, so time advances smoothly. */
-  anchorRealMs: number;
-}
-
 export interface CafeState {
-  accounts: RegisteredAccount[];
   categories: string[];
   menuItems: MenuItem[];
-  slots: PickupSlot[];
   orders: Order[];
   vouchers: Voucher[];
   storeStatus: StoreStatus;
-  /** Minimum lead time in minutes between order creation and earliest pickup slot (default 15). */
-  minLeadMinutes: number;
-  /** Server date (YYYY-MM-DD) for which dailyOrderSequence applies. */
-  orderSequenceDate: string;
-  /** Last issued daily sequence number for orderSequenceDate. */
   dailyOrderSequence: number;
-  /** Authoritative simulated server clock. */
-  serverClock: ServerClockConfig;
+  /** Baseline average waiting time in minutes observed before web ordering (FlexSim study) */
+  manualBaselineMinutes: number;
 }
 
 export interface ToastMessage {

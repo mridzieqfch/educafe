@@ -3,22 +3,22 @@ import {
   BellRing,
   Check,
   ChevronLeft,
-  QrCode,
+  Clock,
+  Coffee,
+  MonitorPlay,
   RotateCcw,
   Sparkles,
   Star,
-  Ticket,
+  Timer,
   XCircle,
 } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
 import {
   canCancelOrder,
-  canPickUpEarlyNow,
   formatCustomizationSummary,
   formatRupiah,
   getPaymentMethodLabel,
 } from '../../domain/cafeLogic';
-import { DEFAULT_CUSTOMER_ORDER_ID } from '../../domain/seedData';
 import type { OrderRating, OrderStatus } from '../../domain/types';
 import { QrCodeSvg } from '../QrCodeSvg';
 
@@ -27,11 +27,11 @@ interface CustomerOrderStatusViewProps {
   onOpenCart: () => void;
 }
 
-const PROGRESS_STEPS: OrderStatus[] = [
-  'Diterima',
-  'Diproses',
-  'Siap diambil',
-  'Selesai',
+const STEPS: Array<{ status: OrderStatus; label: string }> = [
+  { status: 'Diterima', label: 'Diterima' },
+  { status: 'Diproses', label: 'Diracik' },
+  { status: 'Siap diambil', label: 'Siap Diambil' },
+  { status: 'Selesai', label: 'Selesai' },
 ];
 
 export function CustomerOrderStatusView({
@@ -40,71 +40,48 @@ export function CustomerOrderStatusView({
 }: CustomerOrderStatusViewProps) {
   const {
     state,
-    serverTime,
-    currentUser,
-    activeCustomerOrderId,
-    setActiveCustomerOrderId,
-    cancelCustomerOrder,
+    myOrderIds,
+    activeOrderId,
+    setActiveOrderId,
+    cancelMyOrder,
     reorderFromOrder,
-    rateCustomerOrder,
+    rateOrder,
+    switchRole,
   } = useCafe();
-  const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const [showQrTicket, setShowQrTicket] = useState(false);
-  const [ratingStars, setRatingStars] = useState<OrderRating['stars']>(5);
-  const [ratingComment, setRatingComment] = useState('');
 
-  // Show orders belonging to current customer (plus default demo order for continuity)
-  const customerOrders = useMemo(() => {
-    const email = currentUser?.email.toLowerCase();
-    const matched = state.orders.filter(
-      (order) =>
-        (email && order.customerEmail.toLowerCase() === email) ||
-        order.id === activeCustomerOrderId ||
-        order.id === DEFAULT_CUSTOMER_ORDER_ID
-    );
-    return matched.length > 0 ? matched : state.orders.slice(0, 1);
-  }, [state.orders, currentUser, activeCustomerOrderId]);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [stars, setStars] = useState<OrderRating['stars']>(5);
+  const [comment, setComment] = useState('');
 
-  const currentOrder = useMemo(() => {
-    return (
-      customerOrders.find((o) => o.id === activeCustomerOrderId) ??
-      customerOrders[0] ??
-      null
-    );
-  }, [customerOrders, activeCustomerOrderId]);
+  const myOrderIdSet = useMemo(() => new Set(myOrderIds), [myOrderIds]);
+  const myOrders = useMemo(
+    () => state.orders.filter((o) => myOrderIdSet.has(o.id)),
+    [state.orders, myOrderIdSet]
+  );
 
-  const readyCustomerOrders = useMemo(
-    () => customerOrders.filter((o) => o.status === 'Siap diambil'),
-    [customerOrders]
+  const currentOrder = useMemo(
+    () => myOrders.find((o) => o.id === activeOrderId) ?? myOrders[0] ?? null,
+    [myOrders, activeOrderId]
   );
 
   if (!currentOrder) {
     return (
-      <div className="space-y-6">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Kembali ke menu"
-            className="w-11 h-11 rounded-xl bg-white border border-[#DCE6E0] hover:border-[#0F6B54] text-[#12211B] flex items-center justify-center transition-colors focus-ring-green"
-          >
-            <ChevronLeft className="w-5 h-5" aria-hidden="true" />
-          </button>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[#12211B]">
-            Pesanan saya
-          </h1>
-        </div>
-        <div className="rounded-2xl bg-white border border-[#E2EAE5] p-10 text-center max-w-lg mx-auto">
-          <p className="text-base font-bold text-[#12211B]">Belum ada pesanan</p>
-          <p className="mt-1 text-sm text-[#52665E]">
-            Pesanan yang kamu buat akan tampil di halaman ini secara langsung.
+      <div className="max-w-lg mx-auto py-8 text-center">
+        <div className="rounded-3xl bg-white border border-[#E2EAE5] p-10 shadow-2xs">
+          <div className="w-14 h-14 rounded-2xl bg-[#EEF6F2] text-[#0F6B54] flex items-center justify-center mx-auto">
+            <Coffee className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 text-xl font-extrabold text-[#111F19]">Belum ada pesanan</h1>
+          <p className="mt-1.5 text-sm text-[#52665E]">
+            Pesanan yang kamu buat akan tampil di sini lengkap dengan nomor antrean, QR pickup,
+            dan status real-time dari Barista.
           </p>
           <button
             type="button"
             onClick={onBack}
-            className="mt-5 h-11 px-5 rounded-xl bg-[#0F6B54] text-white text-sm font-semibold hover:bg-[#0B5643]"
+            className="mt-6 h-11 px-6 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-bold transition-colors"
           >
-            Mulai pesan
+            Pesan Sekarang
           </button>
         </div>
       </div>
@@ -114,548 +91,450 @@ export function CustomerOrderStatusView({
   const isCancelled = currentOrder.status === 'Dibatalkan';
   const isReady = currentOrder.status === 'Siap diambil';
   const isCompleted = currentOrder.status === 'Selesai';
-  const isEarlyPickup = canPickUpEarlyNow(currentOrder, serverTime.minutes);
-  const currentStepIndex = PROGRESS_STEPS.indexOf(currentOrder.status);
-  const cancellable = canCancelOrder(currentOrder.status);
-
-  const historyByStatus = new Map(
-    currentOrder.history.map((entry) => [entry.status, entry])
+  const stepIdx = STEPS.findIndex((s) => s.status === currentOrder.status);
+  const savedMins = Math.max(
+    0,
+    state.manualBaselineMinutes - currentOrder.estimatedWaitMinutes
   );
 
-  const handleReorder = () => {
-    const res = reorderFromOrder(currentOrder.id);
-    if (res.addedCount > 0) {
-      onOpenCart();
-    }
-  };
+  const queueAhead = state.orders.filter(
+    (o) =>
+      o.id !== currentOrder.id &&
+      (o.status === 'Diterima' || o.status === 'Diproses') &&
+      o.createdAt < currentOrder.createdAt
+  ).length;
 
-  const handleRatingSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    rateCustomerOrder(currentOrder.id, ratingStars, ratingComment);
-    setRatingComment('');
-  };
-
-  const paymentBadgeClass =
-    currentOrder.paymentStatus === 'Lunas'
-      ? 'bg-[#E2F5EC] text-[#0E6A4C]'
-      : currentOrder.paymentStatus === 'Refund'
-        ? 'bg-[#FCEAEA] text-[#A6222B]'
-        : 'bg-[#FEF4DF] text-[#9A5B06]';
+  const statusHero = isReady
+    ? {
+        bg: 'from-[#0A5A44] to-[#118261]',
+        badge: 'SIAP DIAMBIL',
+        title: 'Pesananmu sudah siap di counter!',
+        subtitle: `Langsung ambil di Pickup Counter EduCafe tanpa antre kasir. Tunjukkan nomor ${currentOrder.code} & PIN ${currentOrder.pickupPin}.`,
+      }
+    : currentOrder.status === 'Diproses'
+      ? {
+          bg: 'from-[#1D4E42] to-[#0F6B54]',
+          badge: 'SEDANG DIRACIK BARISTA',
+          title: 'Barista sedang menyiapkan pesananmu',
+          subtitle: `Sebentar lagi selesai! Kamu akan mendapat notifikasi begitu siap diambil.`,
+        }
+      : isCompleted
+        ? {
+            bg: 'from-[#1E293B] to-[#334155]',
+            badge: 'SELESAI',
+            title: 'Pesanan sudah diambil. Selamat menikmati!',
+            subtitle: 'Terima kasih sudah memesan lewat web EduCafe ITPLN.',
+          }
+        : isCancelled
+          ? {
+              bg: 'from-[#7F1D1D] to-[#991B1B]',
+              badge: 'DIBATALKAN',
+              title: 'Pesanan ini telah dibatalkan',
+              subtitle: currentOrder.cancelReason ?? 'Pesanan dibatalkan sebelum diproses.',
+            }
+          : {
+              bg: 'from-[#0F513F] to-[#136F58]',
+              badge: 'PESANAN DITERIMA',
+              title: 'Pesanan masuk ke antrean Barista',
+              subtitle:
+                queueAhead > 0
+                  ? `Ada ${queueAhead} pesanan di depanmu · Estimasi siap ~${currentOrder.estimatedWaitMinutes} menit.`
+                  : `Kamu di antrean terdepan · Estimasi siap ~${currentOrder.estimatedWaitMinutes} menit.`,
+            };
 
   return (
-    <div className="pb-12">
-      {/* Header matching Concept Page 4 */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onBack}
             aria-label="Kembali ke menu"
-            className="w-11 h-11 rounded-xl bg-white border border-[#DCE6E0] hover:border-[#0F6B54] text-[#12211B] flex items-center justify-center transition-colors focus-ring-green shrink-0"
+            className="w-10 h-10 rounded-xl bg-white border border-[#DCE6E0] hover:border-[#0F6B54] text-[#111F19] flex items-center justify-center transition-colors"
           >
             <ChevronLeft className="w-5 h-5" aria-hidden="true" />
           </button>
           <div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-[#12211B]">
-              Status &amp; Riwayat Pesanan
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#111F19]">
+              Status Pesanan
             </h1>
-            <p className="text-xs text-[#52665E] font-mono tabular-nums">
-              Jam server {serverTime.timeLabel} · {serverTime.date}
+            <p className="text-xs sm:text-sm text-[#52665E]">
+              Pembaruan otomatis secara real-time dari layar Barista.
             </p>
           </div>
         </div>
 
-        {/* Switch between customer's multiple orders if more than one exists */}
-        {customerOrders.length > 1 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {customerOrders.map((order) => {
-              const selected = order.id === currentOrder.id;
-              const orderReady = order.status === 'Siap diambil';
-              return (
-                <button
-                  key={order.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveCustomerOrderId(order.id);
-                    setConfirmingCancel(false);
-                    setShowQrTicket(false);
-                  }}
-                  className={`h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors focus-ring-green inline-flex items-center gap-1.5 tabular-nums ${
-                    selected
-                      ? 'bg-[#0F6B54] text-white'
-                      : 'bg-white border border-[#DCE5DF] text-[#344940] hover:border-[#0F6B54]'
-                  }`}
-                >
-                  {orderReady && (
-                    <span
-                      aria-hidden="true"
-                      className={`w-2 h-2 rounded-full ${
-                        selected ? 'bg-[#A7F3D0]' : 'bg-[#16A34A]'
-                      }`}
-                    />
-                  )}
-                  <span className="font-mono">#{order.code}</span>
-                  <span className="opacity-75 text-[11px]">{order.status}</span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Helpful Presentation Shortcut to Barista Screen */}
+        {!isCompleted && !isCancelled && (
+          <button
+            type="button"
+            onClick={() => switchRole('barista')}
+            className="h-9 px-3.5 rounded-xl bg-[#182227] hover:bg-[#233138] text-[#F4BE4F] text-xs font-bold inline-flex items-center gap-2 transition-colors"
+          >
+            <MonitorPlay className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Proses di Layar Barista</span>
+          </button>
         )}
       </div>
 
-      {/* Prominent In-Web Notification Banner whenever an order is "Siap diambil" */}
-      {readyCustomerOrders.length > 0 && (
-        <div role="status" aria-live="polite" className="mt-6 space-y-3">
-          {readyCustomerOrders.map((readyOrder) => {
-            const readyEntry = [...readyOrder.history]
-              .reverse()
-              .find((entry) => entry.status === 'Siap diambil');
-            const readyEarly = canPickUpEarlyNow(readyOrder, serverTime.minutes);
-            const isViewingThis = readyOrder.id === currentOrder.id;
-
+      {/* Switch between multiple orders placed by this device */}
+      {myOrders.length > 1 && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {myOrders.map((ord) => {
+            const active = ord.id === currentOrder.id;
             return (
-              <div
-                key={readyOrder.id}
-                className="rounded-2xl bg-[#ECFDF5] border-2 border-[#0F6B54] p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              <button
+                key={ord.id}
+                type="button"
+                onClick={() => {
+                  setActiveOrderId(ord.id);
+                  setConfirmCancel(false);
+                }}
+                className={`shrink-0 px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition-all ${
+                  active
+                    ? 'border-[#0F6B54] bg-[#0F6B54] text-white'
+                    : 'border-[#DCE6E0] bg-white text-[#2E423A] hover:border-[#0F6B54]'
+                }`}
               >
-                <div className="flex items-start gap-3.5 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-[#0F6B54] text-white flex items-center justify-center shrink-0">
-                    <BellRing className="w-5 h-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-extrabold uppercase tracking-wider text-[#0F6B54]">
-                        Pesanan Siap Diambil
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-[#0F6B54] text-white font-mono text-sm font-extrabold tabular-nums">
-                        No. {readyOrder.code}
-                      </span>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-white border border-[#9EC5B6] text-[#0F6B54] font-mono text-xs font-bold tabular-nums">
-                        PIN {readyOrder.pickupPin}
-                      </span>
-                      {readyEarly && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-xs font-bold">
-                          <Sparkles className="w-3 h-3" aria-hidden="true" />
-                          Boleh ambil lebih awal
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1.5 text-sm font-semibold text-[#12211B]">
-                      {readyEarly
-                        ? `Pesanan Nomor ${readyOrder.code} sudah selesai lebih cepat dari slot ${readyOrder.slotTime}. Kamu boleh langsung mengambilnya sekarang!`
-                        : `Pesanan Nomor ${readyOrder.code} sudah menunggu di counter EduCafe. Tunjukkan nomor order & PIN saat pengambilan.`}
-                    </p>
-                    {readyEntry && (
-                      <p className="mt-1 text-xs text-[#346151] font-mono tabular-nums">
-                        Ditandai siap pukul {readyEntry.time} oleh {readyEntry.actor}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {!isViewingThis && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveCustomerOrderId(readyOrder.id);
-                      setConfirmingCancel(false);
-                    }}
-                    className="h-10 px-4 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors focus-ring-green"
-                  >
-                    Lihat No. {readyOrder.code}
-                  </button>
-                )}
-              </div>
+                <span className="font-mono">{ord.code}</span>
+                <span className={active ? 'text-[#C7F3E0]' : 'text-[#60756C]'}>· {ord.status}</span>
+              </button>
             );
           })}
         </div>
       )}
 
-      {/* Main Content */}
-      <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Live Status Card + Stepper + Order Details */}
         <div className="lg:col-span-7 space-y-5">
-          {/* Hero Status Banner */}
-          <div
-            className={`rounded-3xl p-6 text-white ${
-              isCancelled ? 'bg-[#8F2330]' : 'bg-[#0F6B54]'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-white/15 text-white text-sm font-bold font-mono tabular-nums">
-                  No. Order {currentOrder.code}
-                </span>
-                <span className="inline-flex items-center px-2.5 py-1 rounded-xl bg-black/20 text-white/95 text-xs font-mono font-bold tabular-nums">
-                  PIN {currentOrder.pickupPin}
-                </span>
-              </div>
-              {isEarlyPickup && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FEF3C7] text-[#78350F] text-xs font-bold">
-                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                  Boleh diambil sekarang
-                </span>
-              )}
-            </div>
-
-            <p className="mt-3 text-3xl font-extrabold tracking-tight">
-              {currentOrder.status}
-            </p>
-            <p className="mt-2 text-sm text-white/90 tabular-nums leading-relaxed">
-              {isCancelled
-                ? currentOrder.cancelReason
-                  ? `Alasan: ${currentOrder.cancelReason}. Slot pickup ${currentOrder.slotTime} telah dikosongkan.`
-                  : `Slot pickup pukul ${currentOrder.slotTime} telah dikosongkan kembali.`
-                : isReady
-                  ? isEarlyPickup
-                    ? `Siap lebih awal sebelum jadwal ${currentOrder.slotTime}. Silakan langsung ambil di counter EduCafe dengan No. Order ${currentOrder.code}.`
-                    : `Silakan ambil di counter EduCafe dengan menunjukkan No. Order ${currentOrder.code} & PIN ${currentOrder.pickupPin}.`
-                  : isCompleted
-                    ? `Pesanan Nomor ${currentOrder.code} sudah selesai diambil. Terima kasih telah memesan di EduCafe ITPLN!`
-                    : `Jadwal pickup pukul ${currentOrder.slotTime} di EduCafe · boleh diambil lebih awal jika sudah Siap diambil.`}
-            </p>
-          </div>
-
-          {/* Vertical Status Stepper */}
-          <section
-            aria-label="Tahapan status pesanan"
-            className="rounded-2xl bg-white border border-[#E2EAE5] p-6"
-          >
-            {isCancelled ? (
-              <div className="flex items-start gap-3.5">
-                <XCircle
-                  className="w-6 h-6 text-[#B91C1C] shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="text-base font-bold text-[#12211B]">
-                    Pesanan dibatalkan
-                  </p>
-                  <p className="mt-1 text-sm text-[#52665E]">
-                    {currentOrder.cancelReason ||
-                      'Pesanan dibatalkan sehingga slot pickup dan stok otomatis tersedia kembali.'}
-                  </p>
-                  {currentOrder.paymentStatus === 'Refund' && (
-                    <p className="mt-2 inline-block px-2.5 py-1 rounded-lg bg-[#FCEAEA] text-[#A6222B] text-xs font-semibold">
-                      Status pembayaran: Refund otomatis diproses
-                    </p>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <ol className="space-y-4">
-                {PROGRESS_STEPS.map((step, index) => {
-                  const completed = index <= currentStepIndex;
-                  const entry = historyByStatus.get(step);
-                  return (
-                    <li
-                      key={step}
-                      className="flex items-start justify-between gap-4"
-                    >
-                      <div className="flex items-start gap-3.5">
-                        <span
-                          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
-                            completed
-                              ? 'bg-[#0F6B54] text-white'
-                              : 'border-2 border-[#CBD6D0] bg-white'
-                          }`}
-                          aria-hidden="true"
-                        >
-                          {completed && <Check className="w-4 h-4 stroke-[2.75]" />}
-                        </span>
-                        <div>
-                          <span
-                            className={`text-[15px] ${
-                              completed
-                                ? 'font-bold text-[#12211B]'
-                                : 'font-medium text-[#6C7F77]'
-                            }`}
-                          >
-                            {step}
-                          </span>
-                          {entry?.note && (
-                            <p className="text-xs text-[#52665E] mt-0.5">
-                              {entry.note}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {entry && (
-                        <span className="text-xs text-[#52665E] font-mono tabular-nums whitespace-nowrap shrink-0">
-                          {entry.time} · {entry.actor}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </section>
-
-          {/* Rating Card when Completed */}
-          {isCompleted && (
-            <section
-              aria-label="Penilaian pesanan"
-              className="rounded-2xl bg-white border border-[#E2EAE5] p-6"
-            >
-              {currentOrder.rating ? (
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base font-bold text-[#12211B]">
-                      Ulasan kamu
-                    </h2>
-                    <div className="flex items-center gap-0.5 text-[#F59E0B]">
-                      {Array.from({ length: 5 }).map((_, i) => (
-                        <Star
-                          key={i}
-                          className={`w-4 h-4 ${
-                            i < currentOrder.rating!.stars ? 'fill-current' : 'opacity-25'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                  {currentOrder.rating.comment && (
-                    <p className="mt-2 text-sm text-[#344940]">
-                      “{currentOrder.rating.comment}”
-                    </p>
-                  )}
-                  <p className="mt-1 text-xs font-mono text-[#6C7F77]">
-                    Tersimpan · {currentOrder.rating.ratedAt}
-                  </p>
-                </div>
-              ) : (
-                <form onSubmit={handleRatingSubmit} className="space-y-3">
-                  <h2 className="text-base font-bold text-[#12211B]">
-                    Bagaimana pesananmu hari ini?
-                  </h2>
-                  <div className="flex items-center gap-1.5">
-                    {([1, 2, 3, 4, 5] as const).map((star) => (
-                      <button
-                        key={star}
-                        type="button"
-                        aria-label={`Beri ${star} bintang`}
-                        onClick={() => setRatingStars(star)}
-                        className="p-1 text-[#F59E0B] hover:scale-110 transition-transform"
-                      >
-                        <Star
-                          className={`w-7 h-7 ${
-                            star <= ratingStars ? 'fill-current' : 'opacity-30'
-                          }`}
-                        />
-                      </button>
-                    ))}
-                    <span className="ml-2 text-sm font-bold text-[#12211B]">
-                      {ratingStars}/5
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    maxLength={140}
-                    value={ratingComment}
-                    onChange={(e) => setRatingComment(e.target.value)}
-                    placeholder="Tulis komentar singkat (opsional)..."
-                    className="w-full h-11 px-3.5 rounded-xl border border-[#D4DDD8] text-sm text-[#12211B] focus:outline-none focus:border-[#0F6B54]"
-                  />
-                  <button
-                    type="submit"
-                    className="h-10 px-5 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-semibold transition-colors"
-                  >
-                    Kirim penilaian
-                  </button>
-                </form>
-              )}
-            </section>
-          )}
-        </div>
-
-        {/* Right Column: Bukti Pesanan + QR Ticket + Cancel / Reorder Action */}
-        <div className="lg:col-span-5 space-y-5">
-          <section
-            aria-label="Bukti pesanan"
-            className="rounded-2xl bg-white border border-[#E2EAE5] p-6"
-          >
+          {/* Status Hero Banner */}
+          <div className={`rounded-3xl bg-gradient-to-br ${statusHero.bg} text-white p-6 shadow-sm`}>
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[#12211B]">Bukti pesanan</h2>
-              <span
-                className={`px-2.5 py-0.5 rounded-md text-xs font-bold ${paymentBadgeClass}`}
-              >
-                {currentOrder.paymentStatus}
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-extrabold tracking-wider">
+                {isReady ? (
+                  <BellRing className="w-3.5 h-3.5 text-[#FCD34D]" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-[#A7F3D0]" aria-hidden="true" />
+                )}
+                {statusHero.badge}
+              </span>
+              <span className="text-xs font-semibold text-white/80">
+                {currentOrder.pickupLabel}
               </span>
             </div>
 
-            {/* Pickup Order Number & PIN Ticket Box */}
-            <div className="mt-4 rounded-2xl bg-[#F2F8F5] border border-dashed border-[#9EC5B6] px-4 py-4">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#3B6254] inline-flex items-center gap-1.5">
-                    <Ticket className="w-3.5 h-3.5" aria-hidden="true" />
-                    Nomor Order
-                  </p>
-                  <p className="mt-1 text-xs font-mono font-bold text-[#12211B] tabular-nums">
-                    PIN Ambil: {currentOrder.pickupPin}
-                  </p>
-                </div>
-                <span className="text-3xl sm:text-4xl font-extrabold font-mono tracking-wider text-[#0F6B54] tabular-nums">
-                  {currentOrder.code}
-                </span>
-              </div>
+            <h2 className="mt-3 text-xl sm:text-2xl font-extrabold leading-snug">
+              {statusHero.title}
+            </h2>
+            <p className="mt-1.5 text-sm text-white/85 leading-relaxed">{statusHero.subtitle}</p>
 
-              {!isCancelled && (
-                <div className="mt-3 pt-3 border-t border-[#CBE4D7] flex items-center justify-between">
-                  <span className="text-xs text-[#3B6254]">
-                    Tunjukkan tiket saat ambil di counter
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowQrTicket((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-[#0F6B54] hover:underline"
-                  >
-                    <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-                    {showQrTicket ? 'Tutup QR' : 'Tampilkan QR'}
-                  </button>
-                </div>
-              )}
-
-              {showQrTicket && !isCancelled && (
-                <div className="mt-4 flex flex-col items-center">
-                  <QrCodeSvg
-                    value={`EDUCAFE-PICKUP-${currentOrder.orderDate}-${currentOrder.code}-${currentOrder.pickupPin}`}
-                    size={140}
-                    centerBadge={currentOrder.code}
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4 space-y-1 text-xs text-[#52665E]">
-              <p>
-                {currentOrder.customerName} · Slot {currentOrder.slotDateLabel},{' '}
-                <span className="font-semibold text-[#12211B] tabular-nums">
-                  {currentOrder.slotTime}
-                </span>
-              </p>
-              <p>
-                Metode: <strong className="text-[#12211B]">{getPaymentMethodLabel(currentOrder.paymentMethod)}</strong> ·{' '}
-                <span className="font-mono">{currentOrder.orderDate}</span>
-              </p>
-              {currentOrder.orderNote && (
-                <p className="italic text-[#0F6B54]">
-                  Catatan: “{currentOrder.orderNote}”
-                </p>
-              )}
-            </div>
-
-            <ul className="mt-4 space-y-2.5 text-sm">
-              {currentOrder.items.map((line) => {
-                const customSummary = formatCustomizationSummary(line);
-                return (
-                  <li
-                    key={line.lineKey || line.menuItemId}
-                    className="flex items-start justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <span className="text-[#2D4138] font-medium">
-                        {line.quantity} × {line.name}
-                      </span>
-                      {customSummary && (
-                        <p className="text-[11px] text-[#52665E]">{customSummary}</p>
-                      )}
-                      {line.note && (
-                        <p className="text-[11px] italic text-[#0F6B54]">
-                          “{line.note}”
-                        </p>
-                      )}
+            {/* Stepper */}
+            {!isCancelled && (
+              <div className="mt-6 grid grid-cols-4 gap-2">
+                {STEPS.map((step, idx) => {
+                  const done = stepIdx >= idx;
+                  const current = stepIdx === idx;
+                  return (
+                    <div key={step.status} className="space-y-1.5">
+                      <div
+                        className={`h-1.5 rounded-full transition-all ${
+                          done ? 'bg-[#A7F3D0]' : 'bg-white/20'
+                        }`}
+                      />
+                      <div className="flex items-center gap-1">
+                        {done && (
+                          <Check className="w-3 h-3 text-[#A7F3D0] shrink-0" aria-hidden="true" />
+                        )}
+                        <span
+                          className={`text-[11px] leading-tight ${
+                            current
+                              ? 'font-extrabold text-white'
+                              : done
+                                ? 'font-semibold text-white/85'
+                                : 'text-white/50'
+                          }`}
+                        >
+                          {step.label}
+                        </span>
+                      </div>
                     </div>
-                    <span className="font-medium text-[#12211B] tabular-nums shrink-0">
-                      {formatRupiah(line.price * line.quantity)}
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Efficiency Metric Banner (FlexSim Study Tie-In) */}
+          {!isCancelled && (
+            <div className="rounded-2xl bg-[#ECF7F2] border border-[#C7E5D7] px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-xl bg-[#0F6B54] text-white flex items-center justify-center shrink-0">
+                  <Timer className="w-4.5 h-4.5" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-xs sm:text-sm font-extrabold text-[#0B4D3C]">
+                    Lebih cepat ~{savedMins} menit dari antrean manual
+                  </p>
+                  <p className="text-[11px] sm:text-xs text-[#376354]">
+                    Estimasi web ~{currentOrder.estimatedWaitMinutes} menit vs observasi antre manual{' '}
+                    {state.manualBaselineMinutes} menit.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Items & Receipt */}
+          <div className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-[#111F19]">Rincian Struk</h3>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                  currentOrder.paymentStatus === 'Lunas'
+                    ? 'bg-[#E2F5EC] text-[#0E6A4C]'
+                    : currentOrder.paymentStatus === 'Refund'
+                      ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                      : 'bg-[#FEF3C7] text-[#92400E]'
+                }`}
+              >
+                {currentOrder.paymentStatus} ·{' '}
+                {getPaymentMethodLabel(currentOrder.paymentMethod, currentOrder.ewalletProvider)}
+              </span>
+            </div>
+
+            <div className="divide-y divide-[#EEF3F0]">
+              {currentOrder.items.map((item) => {
+                const summary = formatCustomizationSummary(item);
+                return (
+                  <div key={item.lineKey} className="py-2.5 flex justify-between gap-3 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#111F19]">
+                        {item.quantity}x {item.name}
+                      </p>
+                      {summary && <p className="text-xs text-[#5A6E66] mt-0.5">{summary}</p>}
+                    </div>
+                    <span className="font-bold text-[#111F19] tabular-nums shrink-0">
+                      {formatRupiah(item.price * item.quantity)}
                     </span>
-                  </li>
+                  </div>
                 );
               })}
-            </ul>
+            </div>
 
-            <div className="mt-4 pt-3 border-t border-[#E6EFEA] space-y-1.5 text-sm">
+            <div className="pt-3 border-t border-[#E6EFEA] space-y-1.5 text-sm">
+              <div className="flex justify-between text-[#52665E]">
+                <span>Subtotal</span>
+                <span className="tabular-nums">{formatRupiah(currentOrder.subtotal)}</span>
+              </div>
               {currentOrder.discount > 0 && (
-                <>
-                  <div className="flex items-center justify-between text-[#52665E]">
-                    <span>Subtotal</span>
-                    <span className="tabular-nums">{formatRupiah(currentOrder.subtotal)}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[#0F6B54] font-semibold">
-                    <span>Promo ({currentOrder.voucherCode})</span>
-                    <span className="tabular-nums">-{formatRupiah(currentOrder.discount)}</span>
-                  </div>
-                </>
+                <div className="flex justify-between text-[#0E6A4C]">
+                  <span>Diskon ({currentOrder.voucherCode})</span>
+                  <span className="font-bold tabular-nums">
+                    -{formatRupiah(currentOrder.discount)}
+                  </span>
+                </div>
               )}
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-base font-bold text-[#12211B]">Total</span>
-                <span className="text-lg font-extrabold text-[#12211B] tabular-nums">
+              <div className="flex justify-between font-extrabold text-base text-[#111F19] pt-1">
+                <span>Total</span>
+                <span className="text-[#0F6B54] tabular-nums">
                   {formatRupiah(currentOrder.total)}
                 </span>
               </div>
             </div>
-          </section>
 
-          {/* Reorder button for completed/cancelled orders */}
-          {(isCompleted || isCancelled) && (
-            <button
-              type="button"
-              onClick={handleReorder}
-              className="w-full h-12 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors focus-ring-green"
+            {/* Timeline Log */}
+            <div className="pt-3 border-t border-[#E6EFEA]">
+              <p className="text-xs font-bold text-[#52665E] mb-2">Riwayat Status</p>
+              <div className="space-y-2">
+                {currentOrder.history.map((h, i) => (
+                  <div key={`${h.status}-${i}`} className="flex items-start gap-2.5 text-xs">
+                    <span className="font-mono font-bold text-[#0F6B54] tabular-nums shrink-0 mt-0.5">
+                      {h.time}
+                    </span>
+                    <div className="text-[#2D4038]">
+                      <span className="font-bold">{h.status}</span>
+                      <span className="text-[#6B8077]"> · {h.actor}</span>
+                      {h.note && <p className="text-[11px] text-[#5B7068]">{h.note}</p>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Rating Form when Completed */}
+          {isCompleted && !currentOrder.rating && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                rateOrder(currentOrder.id, stars, comment);
+                setComment('');
+              }}
+              className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-3"
             >
-              <RotateCcw className="w-4 h-4" aria-hidden="true" />
-              <span>Pesan lagi menu yang sama</span>
-            </button>
+              <h3 className="text-sm font-extrabold text-[#111F19]">
+                Bagaimana pengalaman pesan lewat web EduCafe?
+              </h3>
+              <div className="flex items-center gap-1.5">
+                {([1, 2, 3, 4, 5] as const).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setStars(n)}
+                    className="p-1"
+                    aria-label={`Beri ${n} bintang`}
+                  >
+                    <Star
+                      className={`w-7 h-7 transition-colors ${
+                        n <= stars
+                          ? 'fill-[#F59E0B] text-[#F59E0B]'
+                          : 'text-[#CBD5E1] hover:text-[#F59E0B]'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                placeholder="Tulis komentar singkat (opsional)..."
+                className="w-full h-10 px-3.5 rounded-xl border border-[#DCE6E0] text-sm focus:outline-none focus:border-[#0F6B54]"
+              />
+              <button
+                type="submit"
+                className="h-10 px-5 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-xs font-bold"
+              >
+                Kirim Ulasan
+              </button>
+            </form>
           )}
 
-          {/* Cancellation Section: Strictly visible only while status === Diterima */}
-          {cancellable && (
-            <div className="space-y-2.5">
-              {!confirmingCancel ? (
+          {currentOrder.rating && (
+            <div className="rounded-2xl bg-white border border-[#E2EAE5] p-4 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-[#0F6B54]">Ulasanmu terkirim</p>
+                {currentOrder.rating.comment && (
+                  <p className="text-sm text-[#111F19] mt-0.5">
+                    &ldquo;{currentOrder.rating.comment}&rdquo;
+                  </p>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1 font-extrabold text-sm text-[#D97706] shrink-0">
+                <Star className="w-4 h-4 fill-[#F59E0B] text-[#F59E0B]" />
+                {currentOrder.rating.stars}/5
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Digital Pickup Ticket + Actions */}
+        <aside className="lg:col-span-5 space-y-4">
+          <div className="rounded-3xl bg-white border border-[#DCE6E0] p-6 text-center shadow-xs space-y-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-[#5A6E66]">
+                Nomor Antrean Pickup
+              </p>
+              <p className="mt-1 text-4xl font-black font-mono tracking-tight text-[#0F6B54] tabular-nums">
+                {currentOrder.code}
+              </p>
+              <p className="mt-1 text-sm font-bold text-[#111F19]">
+                {currentOrder.customerName}
+                {currentOrder.customerUnit && (
+                  <span className="font-normal text-[#5A6E66]">
+                    {' '}
+                    · {currentOrder.customerUnit}
+                  </span>
+                )}
+              </p>
+            </div>
+
+            {!isCancelled && (
+              <>
+                <div className="flex justify-center">
+                  <QrCodeSvg
+                    value={`EDUCAFE-PICKUP|${currentOrder.code}|PIN:${currentOrder.pickupPin}`}
+                    size={164}
+                    centerBadge={currentOrder.code}
+                  />
+                </div>
+
+                <div className="rounded-2xl bg-[#F4F8F6] border border-[#E2ECE6] py-3 px-4 flex items-center justify-between">
+                  <div className="text-left">
+                    <span className="block text-[11px] font-semibold text-[#5A6E66]">
+                      PIN Pengambilan
+                    </span>
+                    <span className="font-mono text-lg font-extrabold tracking-widest text-[#111F19]">
+                      {currentOrder.pickupPin}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="block text-[11px] font-semibold text-[#5A6E66]">
+                      Target Ambil
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-sm font-extrabold text-[#0F6B54] tabular-nums">
+                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                      {currentOrder.pickupTime} WIB
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="pt-2 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const count = reorderFromOrder(currentOrder.id);
+                  if (count > 0) onOpenCart();
+                }}
+                className="w-full h-11 rounded-xl bg-[#EEF6F2] hover:bg-[#DFEFE6] text-[#0F6B54] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                <span>Pesan Menu Ini Lagi</span>
+              </button>
+
+              {canCancelOrder(currentOrder.status) && !confirmCancel && (
                 <button
                   type="button"
-                  onClick={() => setConfirmingCancel(true)}
-                  className="w-full h-12 rounded-xl bg-white border-2 border-[#B42318] text-[#B42318] hover:bg-[#FEF3F2] text-[15px] font-semibold transition-colors focus-ring-green"
+                  onClick={() => setConfirmCancel(true)}
+                  className="w-full h-10 rounded-xl border border-[#F5D0D0] text-[#B91C1C] hover:bg-[#FEF2F2] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  Batalkan pesanan
+                  <XCircle className="w-4 h-4" aria-hidden="true" />
+                  <span>Batalkan Pesanan</span>
                 </button>
-              ) : (
-                <div className="rounded-2xl bg-[#FEF3F2] border border-[#FECDCA] p-4 space-y-3">
-                  <p className="text-sm font-semibold text-[#912018]">
-                    Batalkan Pesanan No. {currentOrder.code}? Slot pickup dan stok akan langsung dikembalikan
-                    {currentOrder.paymentStatus === 'Lunas'
-                      ? ', serta pembayaran akan ditandai Refund.'
-                      : '.'}
+              )}
+
+              {confirmCancel && canCancelOrder(currentOrder.status) && (
+                <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-3 text-left space-y-2">
+                  <p className="text-xs font-bold text-[#991B1B]">
+                    Yakin batalkan pesanan {currentOrder.code}?
                   </p>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingCancel(false)}
-                      className="h-10 rounded-xl bg-white border border-[#DCE5DF] text-sm font-semibold text-[#12211B] hover:bg-[#F5F8F6]"
-                    >
-                      Tidak jadi
-                    </button>
+                  <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => {
-                        cancelCustomerOrder(currentOrder.id);
-                        setConfirmingCancel(false);
+                        cancelMyOrder(currentOrder.id);
+                        setConfirmCancel(false);
                       }}
-                      className="h-10 rounded-xl bg-[#B42318] hover:bg-[#912018] text-white text-sm font-semibold"
+                      className="flex-1 h-9 rounded-lg bg-[#DC2626] text-white text-xs font-bold"
                     >
-                      Ya, batalkan
+                      Ya, Batalkan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCancel(false)}
+                      className="flex-1 h-9 rounded-lg bg-white border border-[#E5E7EB] text-xs font-bold text-[#374151]"
+                    >
+                      Tidak
                     </button>
                   </div>
                 </div>
               )}
-
-              <p className="text-center text-xs text-[#52665E]">
-                Tombol ini hilang setelah pesanan diproses.
-              </p>
             </div>
-          )}
-        </div>
+          </div>
+        </aside>
       </div>
     </div>
   );

@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, Coffee, PauseCircle } from 'lucide-react';
+import { BellRing, ClipboardList, Coffee, PauseCircle, ShoppingBag } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
-import { calculateCartItemCount, canPickUpEarlyNow } from '../../domain/cafeLogic';
-import { DEFAULT_CUSTOMER_ORDER_ID } from '../../domain/seedData';
+import { calculateCartItemCount, estimateExpressWaitMinutes } from '../../domain/cafeLogic';
 import { RoleMenuButton } from '../RoleMenuButton';
 import { CustomerCartView } from './CustomerCartView';
 import { CustomerMenuView } from './CustomerMenuView';
@@ -11,71 +10,75 @@ import { CustomerOrderStatusView } from './CustomerOrderStatusView';
 type CustomerPage = 'menu' | 'cart' | 'status';
 
 export function CustomerShell() {
-  const {
-    state,
-    serverTime,
-    currentUser,
-    activeCustomerOrderId,
-    setActiveCustomerOrderId,
-    cart,
-  } = useCafe();
+  const { state, cart, myOrderIds, setActiveOrderId } = useCafe();
   const [page, setPage] = useState<CustomerPage>('menu');
-  const itemCount = calculateCartItemCount(cart);
-  const email = currentUser?.email.toLowerCase();
 
-  const customerOrders = useMemo(() => {
-    return state.orders.filter(
-      (o) =>
-        (email && o.customerEmail.toLowerCase() === email) ||
-        o.id === activeCustomerOrderId ||
-        o.id === DEFAULT_CUSTOMER_ORDER_ID
-    );
-  }, [state.orders, email, activeCustomerOrderId]);
+  const cartCount = calculateCartItemCount(cart);
+  const myOrderIdSet = useMemo(() => new Set(myOrderIds), [myOrderIds]);
 
-  const customerActiveCount = useMemo(
-    () =>
-      customerOrders.filter(
-        (o) => o.status !== 'Selesai' && o.status !== 'Dibatalkan'
-      ).length,
-    [customerOrders]
+  const myOrders = useMemo(
+    () => state.orders.filter((o) => myOrderIdSet.has(o.id)),
+    [state.orders, myOrderIdSet]
   );
 
-  const readyCustomerOrders = useMemo(
-    () => customerOrders.filter((o) => o.status === 'Siap diambil'),
-    [customerOrders]
+  const activeMyOrders = useMemo(
+    () => myOrders.filter((o) => o.status !== 'Selesai' && o.status !== 'Dibatalkan'),
+    [myOrders]
   );
 
-  const primaryReadyOrder = readyCustomerOrders[0] ?? null;
+  const readyOrder = useMemo(
+    () => myOrders.find((o) => o.status === 'Siap diambil') ?? null,
+    [myOrders]
+  );
+
+  const liveWaitMinutes = useMemo(
+    () => estimateExpressWaitMinutes(state.orders, cart, state.menuItems),
+    [state.orders, cart, state.menuItems]
+  );
 
   return (
-    <div className="min-h-screen bg-[#F5F8F6] text-[#12211B]">
-      {/* Clean 3-Zone Top Bar (Friendly Green Theme) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E2EAE5]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
-          {/* Zone 1: Brand Title */}
+    <div className="min-h-screen bg-[#F6F8F7] text-[#111F19]">
+      {/* Sticky Modern Cafe Top Header */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E3EBE6]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          {/* Brand + Live Queue Status */}
           <button
             type="button"
             onClick={() => setPage('menu')}
-            className="inline-flex items-center gap-2.5 text-lg font-extrabold tracking-tight text-[#12211B] whitespace-nowrap shrink-0 focus-ring-green rounded-lg"
+            className="inline-flex items-center gap-2.5 text-left group focus-ring-green rounded-xl"
           >
-            <span className="w-8 h-8 rounded-lg bg-[#0F6B54] text-white flex items-center justify-center shrink-0">
-              <Coffee className="w-4 h-4" aria-hidden="true" />
+            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0F6B54] to-[#084536] text-white flex items-center justify-center shadow-xs shrink-0">
+              <Coffee className="w-4.5 h-4.5" aria-hidden="true" />
             </span>
-            <span>EduCafe ITPLN</span>
+            <div className="leading-tight">
+              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-[#111F19]">
+                EduCafe ITPLN
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0F6B54]">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    state.storeStatus.isOpen ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                  }`}
+                />
+                {state.storeStatus.isOpen
+                  ? `Buka · Estimasi ~${liveWaitMinutes} mnt`
+                  : 'Order Online Dijeda'}
+              </span>
+            </div>
           </button>
 
-          {/* Zone 2: Concise Single-Line Nav Links */}
+          {/* Desktop Center Navigation */}
           <nav
-            aria-label="Navigasi pelanggan"
-            className="hidden md:flex items-center gap-7 text-sm font-semibold"
+            aria-label="Navigasi utama"
+            className="hidden md:flex items-center gap-1 bg-[#F1F5F3] p-1 rounded-xl"
           >
             <button
               type="button"
               onClick={() => setPage('menu')}
-              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 focus-ring-green ${
+              className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all focus-ring-green ${
                 page === 'menu'
-                  ? 'border-[#0F6B54] text-[#0F6B54]'
-                  : 'border-transparent text-[#52665E] hover:text-[#12211B]'
+                  ? 'bg-white text-[#0F6B54] shadow-xs'
+                  : 'text-[#4F635B] hover:text-[#111F19]'
               }`}
             >
               Menu
@@ -83,103 +86,119 @@ export function CustomerShell() {
             <button
               type="button"
               onClick={() => setPage('cart')}
-              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 tabular-nums focus-ring-green ${
+              className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all tabular-nums inline-flex items-center gap-1.5 focus-ring-green ${
                 page === 'cart'
-                  ? 'border-[#0F6B54] text-[#0F6B54]'
-                  : 'border-transparent text-[#52665E] hover:text-[#12211B]'
+                  ? 'bg-white text-[#0F6B54] shadow-xs'
+                  : 'text-[#4F635B] hover:text-[#111F19]'
               }`}
             >
-              Keranjang{itemCount > 0 ? ` (${itemCount})` : ''}
+              <span>Keranjang</span>
+              {cartCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-md bg-[#0F6B54] text-white text-[11px] font-bold">
+                  {cartCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
               onClick={() => setPage('status')}
-              className={`relative py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 tabular-nums focus-ring-green inline-flex items-center gap-1.5 ${
+              className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all tabular-nums inline-flex items-center gap-1.5 focus-ring-green ${
                 page === 'status'
-                  ? 'border-[#0F6B54] text-[#0F6B54]'
-                  : 'border-transparent text-[#52665E] hover:text-[#12211B]'
+                  ? 'bg-white text-[#0F6B54] shadow-xs'
+                  : 'text-[#4F635B] hover:text-[#111F19]'
               }`}
             >
-              <span>
-                Pesanan saya{customerActiveCount > 0 ? ` (${customerActiveCount})` : ''}
-              </span>
-              {readyCustomerOrders.length > 0 && (
-                <span
-                  aria-label="Ada pesanan siap diambil"
-                  className="w-2 h-2 rounded-full bg-[#16A34A] animate-pulse"
-                />
+              <span>Pesanan Saya</span>
+              {activeMyOrders.length > 0 && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-[#E0F2EB] text-[#0F6B54] text-[11px] font-bold">
+                  {readyOrder && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-pulse" />
+                  )}
+                  {activeMyOrders.length}
+                </span>
               )}
             </button>
           </nav>
 
-          {/* Zone 3: Account / Role Menu */}
-          <RoleMenuButton variant="pelanggan" />
+          {/* Right: Mobile Quick Order Button + Role Switcher */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage('status')}
+              aria-label="Pesanan saya"
+              className="md:hidden relative h-9 px-2.5 rounded-xl bg-[#EEF5F1] text-[#0F6B54] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <ClipboardList className="w-4 h-4" aria-hidden="true" />
+              {activeMyOrders.length > 0 && (
+                <span className="tabular-nums">{activeMyOrders.length}</span>
+              )}
+              {readyOrder && (
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#16A34A] ring-2 ring-white animate-pulse" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPage('cart')}
+              aria-label="Buka keranjang"
+              className="hidden sm:inline-flex md:hidden relative h-9 px-3 rounded-xl bg-[#0F6B54] text-white text-xs font-bold items-center gap-1.5"
+            >
+              <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+              <span className="tabular-nums">{cartCount}</span>
+            </button>
+
+            <RoleMenuButton variant="pelanggan" />
+          </div>
         </div>
       </header>
 
-      {/* Store Temporarily Closed Banner */}
+      {/* Store Paused Banner */}
       {!state.storeStatus.isOpen && (
-        <div
-          role="status"
-          className="bg-[#FEF3C7] border-b border-[#FCD34D] text-[#78350F]"
-        >
+        <div role="status" className="bg-[#FEF3C7] border-b border-[#FCD34D] text-[#78350F]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
             <PauseCircle className="w-4 h-4 shrink-0 text-[#B45309]" aria-hidden="true" />
-            <span>
-              Pemesanan online dijeda sementara: {state.storeStatus.closedMessage}
-            </span>
+            <span>{state.storeStatus.closedMessage}</span>
           </div>
         </div>
       )}
 
-      {/* In-web Ready Notification Banner when browsing Menu or Cart */}
-      {primaryReadyOrder && page !== 'status' && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="bg-[#0B5643] text-white border-b border-[#094737]"
-        >
+      {/* Live Ready-for-Pickup Banner */}
+      {readyOrder && page !== 'status' && (
+        <div role="status" aria-live="polite" className="bg-[#0B5643] text-white">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
               <span className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                <BellRing className="w-4 h-4 text-[#A7F3D0]" aria-hidden="true" />
+                <BellRing className="w-4.5 h-4.5 text-[#A7F3D0]" aria-hidden="true" />
               </span>
-              <div className="min-w-0 text-sm">
-                <p className="font-bold leading-snug">
-                  Pesanan No.{' '}
-                  <span className="font-mono px-1.5 py-0.5 rounded bg-white text-[#0B5643] tabular-nums">
-                    {primaryReadyOrder.code}
+              <div className="min-w-0">
+                <p className="text-sm font-bold leading-snug">
+                  Pesanan{' '}
+                  <span className="font-mono px-1.5 py-0.5 rounded bg-white text-[#0B5643]">
+                    {readyOrder.code}
                   </span>{' '}
                   sudah siap diambil!
-                  {readyCustomerOrders.length > 1 && (
-                    <span className="ml-1.5 text-xs font-medium text-[#D1FAE5]">
-                      (+{readyCustomerOrders.length - 1} lainnya)
-                    </span>
-                  )}
                 </p>
-                <p className="text-xs text-[#D1FAE5] mt-0.5">
-                  {canPickUpEarlyNow(primaryReadyOrder, serverTime.minutes)
-                    ? `Siap lebih awal dari slot ${primaryReadyOrder.slotTime} — boleh langsung diambil sekarang (PIN ${primaryReadyOrder.pickupPin}).`
-                    : `Tunjukkan Nomor Order ${primaryReadyOrder.code} · PIN ${primaryReadyOrder.pickupPin} di counter EduCafe.`}
+                <p className="text-xs text-[#D1FAE5] mt-0.5 truncate">
+                  Tunjukkan nomor antrean &amp; PIN {readyOrder.pickupPin} di counter EduCafe.
                 </p>
               </div>
             </div>
-
             <button
               type="button"
               onClick={() => {
-                setActiveCustomerOrderId(primaryReadyOrder.id);
+                setActiveOrderId(readyOrder.id);
                 setPage('status');
               }}
-              className="h-9 px-4 rounded-xl bg-white hover:bg-[#ECFDF5] text-[#0B5643] text-xs font-bold whitespace-nowrap shrink-0 transition-colors focus-ring-green"
+              className="h-9 px-4 rounded-xl bg-white hover:bg-[#ECFDF5] text-[#0B5643] text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
             >
-              Lihat tiket pickup
+              Lihat Tiket Pickup
             </button>
           </div>
         </div>
       )}
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8">
+      {/* Main Content */}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 md:pb-12">
         {page === 'menu' && (
           <CustomerMenuView
             onOpenCart={() => setPage('cart')}

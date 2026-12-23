@@ -1,85 +1,20 @@
 import {
-  buildCartItemKey,
-  DEFAULT_MIN_LEAD_MINUTES,
-  formatDateKey,
+  formatMinutesAsTime,
+  formatTimeFromDate,
   generatePickupPin,
+  MANUAL_QUEUE_BASELINE_MINUTES,
 } from './cafeLogic';
-import type {
-  AuthUser,
-  CafeState,
-  CartItem,
-  MenuAddon,
-  MenuItem,
-  Order,
-  PickupSlot,
-  RegisteredAccount,
-  Voucher,
-} from './types';
-
-export const DEFAULT_CUSTOMER_ORDER_ID = 'order-004';
-export const DEFAULT_SERVER_START_MINUTES = 12 * 60; // 12.00 WIB
-export const DEMO_PASSWORD = 'educafe123';
-
-export const DEMO_ACCOUNTS: Record<'pelanggan' | 'admin' | 'barista', AuthUser> = {
-  pelanggan: {
-    name: 'Raka Pratama',
-    email: 'raka.pratama@itpln.ac.id',
-    role: 'pelanggan',
-    unitOrNim: '202331042 · Teknik Informatika',
-  },
-  admin: {
-    name: 'Siti Rahma',
-    email: 'admin@itpln.ac.id',
-    role: 'admin',
-    unitOrNim: 'Pengelola EduCafe ITPLN',
-  },
-  barista: {
-    name: 'Dimas Arya',
-    email: 'barista@itpln.ac.id',
-    role: 'barista',
-    unitOrNim: 'Barista Shift Siang',
-  },
-};
-
-export const INITIAL_ACCOUNTS: RegisteredAccount[] = [
-  {
-    id: 'acc-pelanggan-raka',
-    ...DEMO_ACCOUNTS.pelanggan,
-    password: DEMO_PASSWORD,
-    createdAt: 1700000000000,
-  },
-  {
-    id: 'acc-admin-siti',
-    ...DEMO_ACCOUNTS.admin,
-    password: DEMO_PASSWORD,
-    createdAt: 1700000000001,
-  },
-  {
-    id: 'acc-barista-dimas',
-    ...DEMO_ACCOUNTS.barista,
-    password: DEMO_PASSWORD,
-    createdAt: 1700000000002,
-  },
-  {
-    id: 'acc-pelanggan-nadia',
-    name: 'Nadia Putri',
-    email: 'nadia.putri@itpln.ac.id',
-    role: 'pelanggan',
-    unitOrNim: '202211018 · Teknik Elektro',
-    password: DEMO_PASSWORD,
-    createdAt: 1700000000003,
-  },
-];
+import type { CafeState, MenuAddon, MenuItem, Order, Voucher } from './types';
 
 export const INITIAL_CATEGORIES: string[] = [
   'Coffee',
   'Non Coffee',
   'Tea',
-  'Bottle',
   'Pastry',
   'Bread',
   'Waffle',
   'Pudding',
+  'Bottle',
 ];
 
 /** Official Add On list from the EduCafe ITPLN Menu board */
@@ -93,6 +28,7 @@ export const DRINK_ADDONS: MenuAddon[] = [
 ];
 
 const STANDARD_SUGAR = ['Normal', 'Less Sugar', 'No Sugar'];
+const STANDARD_ICE = ['Normal Ice', 'Less Ice', 'No Ice'];
 
 function makeDrink(params: {
   id: string;
@@ -133,8 +69,7 @@ function makeDrink(params: {
     category: params.category,
     price: defaultPrice,
     variantPrices,
-    stock: params.stock ?? 15,
-    monogram: params.name.charAt(0).toUpperCase(),
+    stock: params.stock ?? 18,
     description: params.description,
     prepMinutes: params.prepMinutes ?? 4,
     isActive: true,
@@ -142,6 +77,7 @@ function makeDrink(params: {
     isNew: params.isNew ?? false,
     temperatureOptions,
     sugarOptions: params.sugarOptions ?? STANDARD_SUGAR,
+    iceOptions: params.iced !== undefined ? STANDARD_ICE : undefined,
     addons: params.addons ?? DRINK_ADDONS.map((a) => ({ ...a })),
   };
 }
@@ -163,8 +99,7 @@ function makeFood(params: {
     name: params.name,
     category: params.category,
     price: params.price,
-    stock: params.stock ?? 10,
-    monogram: params.name.charAt(0).toUpperCase(),
+    stock: params.stock ?? 12,
     description: params.description,
     prepMinutes: params.prepMinutes ?? 3,
     isActive: true,
@@ -175,29 +110,31 @@ function makeFood(params: {
 }
 
 /**
- * Full real EduCafe ITPLN menu (43 items across 8 categories + official Add Ons)
- * transcribed directly from the official EduCafe ITPLN menu board.
+ * Full real EduCafe ITPLN menu (43 items across 8 categories + official Add Ons).
  */
 export const INITIAL_MENU_ITEMS: MenuItem[] = [
   // ===================== COFFEE (17 items) =====================
   makeDrink({
-    id: 'menu-tubruk',
-    name: 'Tubruk',
+    id: 'menu-edu-coffee',
+    name: 'Edu Coffee',
     category: 'Coffee',
-    hot: 6000,
-    stock: 18,
-    prepMinutes: 3,
-    description: 'Kopi hitam seduh tubruk klasik khas kampus dengan aroma pekat.',
+    iced: 17000,
+    hot: 15000,
+    liter: 80000,
+    stock: 24,
+    prepMinutes: 4,
+    isBestSeller: true,
+    description: 'Signature kopi susu gula aren andalan EduCafe ITPLN.',
   }),
   makeDrink({
-    id: 'menu-espresso-single',
-    name: 'Espresso Single Shot',
+    id: 'menu-butterscotch-sea-salt',
+    name: 'Butterscotch Sea Salt',
     category: 'Coffee',
-    hot: 7000,
-    stock: 20,
-    prepMinutes: 2,
-    sugarOptions: ['No Sugar', 'Less Sugar', 'Normal'],
-    description: 'Ekstraksi single shot espresso pekat untuk booster energi kuliah.',
+    iced: 24000,
+    stock: 14,
+    prepMinutes: 5,
+    isBestSeller: true,
+    description: 'Butterscotch latte dingin dengan foam sea salt gurih favorit.',
   }),
   makeDrink({
     id: 'menu-americano',
@@ -206,7 +143,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     iced: 13000,
     hot: 11000,
     liter: 60000,
-    stock: 16,
+    stock: 20,
     prepMinutes: 3,
     isBestSeller: true,
     sugarOptions: ['No Sugar', 'Less Sugar', 'Normal'],
@@ -235,26 +172,43 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     description: 'Espresso dingin dengan sentuhan jeruk citrus yang menyegarkan.',
   }),
   makeDrink({
+    id: 'menu-mont-blanc',
+    name: 'Mont Blanc',
+    category: 'Coffee',
+    iced: 22000,
+    stock: 10,
+    prepMinutes: 5,
+    isNew: true,
+    description: 'Kopi dingin spesial dengan cream dingin manis aromatik di atasnya.',
+  }),
+  makeDrink({
+    id: 'menu-tubruk',
+    name: 'Tubruk',
+    category: 'Coffee',
+    hot: 6000,
+    stock: 18,
+    prepMinutes: 3,
+    description: 'Kopi hitam seduh tubruk klasik khas kampus dengan aroma pekat.',
+  }),
+  makeDrink({
+    id: 'menu-espresso-single',
+    name: 'Espresso Single Shot',
+    category: 'Coffee',
+    hot: 7000,
+    stock: 20,
+    prepMinutes: 2,
+    sugarOptions: ['No Sugar', 'Less Sugar', 'Normal'],
+    description: 'Ekstraksi single shot espresso pekat untuk booster energi kuliah.',
+  }),
+  makeDrink({
     id: 'menu-affogato',
     name: 'Affogato',
     category: 'Coffee',
     iced: 14000,
-    stock: 9,
+    stock: 10,
     prepMinutes: 4,
     sugarOptions: ['Normal'],
     description: 'Es krim vanila lembut disiram shot espresso panas.',
-  }),
-  makeDrink({
-    id: 'menu-edu-coffee',
-    name: 'Edu Coffee',
-    category: 'Coffee',
-    iced: 17000,
-    hot: 15000,
-    liter: 80000,
-    stock: 20,
-    prepMinutes: 4,
-    isBestSeller: true,
-    description: 'Signature kopi susu gula aren andalan EduCafe ITPLN.',
   }),
   makeDrink({
     id: 'menu-cappucino',
@@ -334,33 +288,13 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     description: 'Latte manis gurih dengan saus salted caramel lembut.',
   }),
   makeDrink({
-    id: 'menu-mont-blanc',
-    name: 'Mont Blanc',
-    category: 'Coffee',
-    iced: 22000,
-    stock: 8,
-    prepMinutes: 5,
-    isNew: true,
-    description: 'Kopi dingin spesial dengan cream dingin manis aromatik di atasnya.',
-  }),
-  makeDrink({
     id: 'menu-caramel-macchiato',
     name: 'Caramel Macchiato',
     category: 'Coffee',
     iced: 24000,
-    stock: 9,
-    prepMinutes: 5,
-    description: 'Susu vanila berlapis espresso dengan topping saus karamel.',
-  }),
-  makeDrink({
-    id: 'menu-butterscotch-sea-salt',
-    name: 'Butterscotch Sea Salt',
-    category: 'Coffee',
-    iced: 24000,
     stock: 10,
     prepMinutes: 5,
-    isBestSeller: true,
-    description: 'Butterscotch latte dingin dengan foam sea salt gurih favorit.',
+    description: 'Susu vanila berlapis espresso dengan topping saus karamel.',
   }),
 
   // ===================== NON COFFEE (5 items) =====================
@@ -371,21 +305,10 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     iced: 17000,
     hot: 15000,
     liter: 80000,
-    stock: 3, // Low stock example for Admin restock alert
+    stock: 14,
     prepMinutes: 4,
     isBestSeller: true,
     description: 'Green tea matcha Jepang autentik dengan susu segar creamy.',
-  }),
-  makeDrink({
-    id: 'menu-red-velvet-latte',
-    name: 'Red Velvet Latte',
-    category: 'Non Coffee',
-    iced: 17000,
-    hot: 15000,
-    liter: 80000,
-    stock: 10,
-    prepMinutes: 4,
-    description: 'Minuman red velvet lembut dengan sentuhan cokelat dan susu.',
   }),
   makeDrink({
     id: 'menu-choco-latte',
@@ -394,10 +317,21 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     iced: 17000,
     hot: 15000,
     liter: 80000,
-    stock: 12,
+    stock: 14,
     prepMinutes: 4,
     isBestSeller: true,
     description: 'Cokelat pekat creamy favorit untuk teman belajar.',
+  }),
+  makeDrink({
+    id: 'menu-red-velvet-latte',
+    name: 'Red Velvet Latte',
+    category: 'Non Coffee',
+    iced: 17000,
+    hot: 15000,
+    liter: 80000,
+    stock: 12,
+    prepMinutes: 4,
+    description: 'Minuman red velvet lembut dengan sentuhan cokelat dan susu.',
   }),
   makeDrink({
     id: 'menu-taro-latte',
@@ -406,7 +340,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     iced: 17000,
     hot: 15000,
     liter: 80000,
-    stock: 10,
+    stock: 12,
     prepMinutes: 4,
     description: 'Taro manis wangi berpadu susu segar yang lembut.',
   }),
@@ -416,12 +350,23 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     category: 'Non Coffee',
     iced: 17000,
     liter: 80000,
-    stock: 9,
+    stock: 10,
     prepMinutes: 4,
     description: 'Susu creamy dingin dengan remahan biskuit cokelat renyah.',
   }),
 
   // ===================== TEA (3 items) =====================
+  makeDrink({
+    id: 'menu-thai-tea',
+    name: 'Thai Tea',
+    category: 'Tea',
+    iced: 17000,
+    liter: 60000,
+    stock: 16,
+    prepMinutes: 4,
+    isBestSeller: true,
+    description: 'Teh Thailand autentik dengan susu creamy yang legit.',
+  }),
   makeDrink({
     id: 'menu-lemon-tea',
     name: 'Lemon Tea',
@@ -444,28 +389,6 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     prepMinutes: 3,
     description: 'Teh manis wangi berpadu rasa buah leci segar.',
   }),
-  makeDrink({
-    id: 'menu-thai-tea',
-    name: 'Thai Tea',
-    category: 'Tea',
-    iced: 17000,
-    liter: 60000,
-    stock: 14,
-    prepMinutes: 4,
-    isBestSeller: true,
-    description: 'Teh Thailand autentik dengan susu creamy yang legit.',
-  }),
-
-  // ===================== BOTTLE (1 item) =====================
-  makeFood({
-    id: 'menu-air-mineral',
-    name: 'Air Mineral',
-    category: 'Bottle',
-    price: 6000,
-    stock: 25,
-    prepMinutes: 1,
-    description: 'Air mineral botol dingin siap minum.',
-  }),
 
   // ===================== PASTRY (4 items) =====================
   makeFood({
@@ -473,8 +396,9 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     name: 'Croissant Butter',
     category: 'Pastry',
     price: 11000,
-    stock: 8,
+    stock: 10,
     prepMinutes: 3,
+    isBestSeller: true,
     description: 'Croissant berlapis renyah dengan aroma mentega hangat.',
   }),
   makeFood({
@@ -482,7 +406,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     name: 'Croissant Cheese',
     category: 'Pastry',
     price: 15000,
-    stock: 7,
+    stock: 8,
     prepMinutes: 3,
     description: 'Croissant renyah dengan isian dan taburan keju gurih.',
   }),
@@ -500,7 +424,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     name: 'Danish Chocolate',
     category: 'Pastry',
     price: 15000,
-    stock: 0, // Out-of-stock example for Habis state demo
+    stock: 0, // Out-of-stock showcase
     prepMinutes: 3,
     description: 'Pastry danish renyah berisi batang cokelat lumer.',
   }),
@@ -608,6 +532,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     price: 13000,
     stock: 6,
     prepMinutes: 5,
+    isNew: true,
     description: 'Waffle hangat spesial dengan saus pistachio creamy.',
     addons: [{ id: 'addon-ice-cream', name: 'Ice Cream', price: 3000 }],
   }),
@@ -636,9 +561,20 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     name: 'Pudding Coffee Cheese',
     category: 'Pudding',
     price: 11000,
-    stock: 7,
+    stock: 3, // Low stock example for Admin alert
     prepMinutes: 2,
     description: 'Pudding rasa kopi aromatik dengan vla keju lembut.',
+  }),
+
+  // ===================== BOTTLE (1 item) =====================
+  makeFood({
+    id: 'menu-air-mineral',
+    name: 'Air Mineral',
+    category: 'Bottle',
+    price: 6000,
+    stock: 25,
+    prepMinutes: 1,
+    description: 'Air mineral botol dingin siap minum.',
   }),
 ];
 
@@ -673,372 +609,205 @@ export const INITIAL_VOUCHERS: Voucher[] = [
   },
 ];
 
-// 15-minute pickup slots with realistic occupancy:
-// 12.00: Order 002 (active), Order 001 (Dibatalkan -> 0) => 1 online + 3 walk-in = 4 dari 8
-// 12.15: Order 003 (active), Order 004 (active) => 2 online + 4 walk-in = 6 dari 8 (Sisa 2)
-// 12.30: 0 online + 8 walk-in = 8 dari 8 (Penuh)
-// 12.45: Order 005 (active) => 1 online + 1 walk-in = 2 dari 8 (Sisa 6)
-// 13.00: 0 online + 1 walk-in = 1 dari 8 (Sisa 7)
-// 13.15: 0 online + 0 walk-in = 0 dari 8 (Sisa 8)
-export const INITIAL_SLOTS: PickupSlot[] = [
-  {
-    id: 'slot-1200',
-    dateLabel: 'Hari ini',
-    startTime: '12.00',
-    capacity: 8,
-    baseBookings: 3,
-    isClosed: false,
-  },
-  {
-    id: 'slot-1215',
-    dateLabel: 'Hari ini',
-    startTime: '12.15',
-    capacity: 8,
-    baseBookings: 4,
-    isClosed: false,
-  },
-  {
-    id: 'slot-1230',
-    dateLabel: 'Hari ini',
-    startTime: '12.30',
-    capacity: 8,
-    baseBookings: 8,
-    isClosed: false,
-  },
-  {
-    id: 'slot-1245',
-    dateLabel: 'Hari ini',
-    startTime: '12.45',
-    capacity: 8,
-    baseBookings: 1,
-    isClosed: false,
-  },
-  {
-    id: 'slot-1300',
-    dateLabel: 'Hari ini',
-    startTime: '13.00',
-    capacity: 8,
-    baseBookings: 1,
-    isClosed: false,
-  },
-  {
-    id: 'slot-1315',
-    dateLabel: 'Hari ini',
-    startTime: '13.15',
-    capacity: 8,
-    baseBookings: 0,
-    isClosed: false,
-  },
-  {
-    id: 'slot-besok-0900',
-    dateLabel: 'Besok',
-    startTime: '09.00',
-    capacity: 10,
-    baseBookings: 0,
-    isClosed: false,
-  },
-];
+/**
+ * Realistic background campus orders so Barista KDS and Admin Dashboard look alive
+ * immediately upon opening, while keeping Customer's "Pesanan Saya" clean for live testing.
+ */
+export function createSeedOrders(now: Date = new Date()): Order[] {
+  const nowMs = now.getTime();
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const tMinus18 = formatTimeFromDate(new Date(nowMs - 18 * 60_000));
+  const tMinus14 = formatTimeFromDate(new Date(nowMs - 14 * 60_000));
+  const tMinus10 = formatTimeFromDate(new Date(nowMs - 10 * 60_000));
+  const tMinus6 = formatTimeFromDate(new Date(nowMs - 6 * 60_000));
+  const tMinus3 = formatTimeFromDate(new Date(nowMs - 3 * 60_000));
+  const tMinus1 = formatTimeFromDate(new Date(nowMs - 1 * 60_000));
 
-export const DEFAULT_DEMO_CART: CartItem[] = [
-  {
-    key: buildCartItemKey('menu-edu-coffee', {
-      temperature: 'Iced',
-      sugarLevel: 'Normal',
-      addons: [],
-      note: '',
-    }),
-    menuItemId: 'menu-edu-coffee',
-    quantity: 1,
-    temperature: 'Iced',
-    sugarLevel: 'Normal',
-    addons: [],
-    note: '',
-  },
-  {
-    key: buildCartItemKey('menu-thai-tea', {
-      temperature: 'Iced',
-      sugarLevel: 'Normal',
-      addons: [],
-      note: '',
-    }),
-    menuItemId: 'menu-thai-tea',
-    quantity: 1,
-    temperature: 'Iced',
-    sugarLevel: 'Normal',
-    addons: [],
-    note: '',
-  },
-];
-
-export function createInitialOrders(todayDate: string): Order[] {
   return [
     {
-      id: 'order-005',
-      code: '005',
-      pickupPin: generatePickupPin(`${todayDate}-005`),
-      orderDate: todayDate,
-      dailySequence: 5,
-      source: 'online',
-      customerName: 'Ayu Lestari',
-      customerEmail: 'ayu.lestari@itpln.ac.id',
-      customerUnit: '202312019 · Sistem Informasi',
-      slotId: 'slot-1245',
-      slotTime: '12.45',
-      slotDateLabel: 'Hari ini',
-      items: [
-        {
-          lineKey: 'menu-thai-tea|t:iced|s:less sugar|a:|n:',
-          menuItemId: 'menu-thai-tea',
-          name: 'Thai Tea',
-          basePrice: 17000,
-          price: 17000,
-          quantity: 1,
-          temperature: 'Iced',
-          sugarLevel: 'Less Sugar',
-        },
-      ],
-      subtotal: 17000,
-      discount: 0,
-      total: 17000,
-      paymentMethod: 'kasir',
-      paymentStatus: 'Bayar di Kasir',
-      status: 'Diterima',
-      history: [
-        {
-          status: 'Diterima',
-          time: '11.59',
-          actor: 'Sistem',
-          note: 'Menunggu pembayaran tunai di kasir saat pengambilan',
-        },
-      ],
-      createdAt: 1700000120000,
-    },
-    {
-      id: DEFAULT_CUSTOMER_ORDER_ID,
-      code: '004',
-      pickupPin: generatePickupPin(`${todayDate}-004`),
-      orderDate: todayDate,
-      dailySequence: 4,
-      source: 'online',
-      customerName: 'Raka Pratama',
-      customerEmail: 'raka.pratama@itpln.ac.id',
-      customerUnit: '202331042 · Teknik Informatika',
-      slotId: 'slot-1215',
-      slotTime: '12.15',
-      slotDateLabel: 'Hari ini',
-      items: [
-        {
-          lineKey: 'menu-edu-coffee|t:iced|s:less sugar|a:|n:es sedikit',
-          menuItemId: 'menu-edu-coffee',
-          name: 'Edu Coffee',
-          basePrice: 17000,
-          price: 17000,
-          quantity: 1,
-          temperature: 'Iced',
-          sugarLevel: 'Less Sugar',
-          note: 'Es sedikit',
-        },
-        {
-          lineKey: 'menu-thai-tea|t:iced|s:normal|a:|n:',
-          menuItemId: 'menu-thai-tea',
-          name: 'Thai Tea',
-          basePrice: 17000,
-          price: 17000,
-          quantity: 1,
-          temperature: 'Iced',
-          sugarLevel: 'Normal',
-        },
-      ],
-      subtotal: 34000,
-      discount: 0,
-      total: 34000,
-      paymentMethod: 'qris',
-      paymentStatus: 'Lunas',
-      orderNote: 'Ambil pas istirahat kuliah Gedung A',
-      status: 'Diterima',
-      history: [
-        {
-          status: 'Diterima',
-          time: '11.58',
-          actor: 'Sistem',
-          note: 'Pembayaran QRIS EduCafe terverifikasi',
-        },
-      ],
-      createdAt: 1700000100000,
-    },
-    {
-      id: 'order-003',
-      code: '003',
-      pickupPin: generatePickupPin(`${todayDate}-003`),
-      orderDate: todayDate,
+      id: 'seed-order-003',
+      code: 'A-003',
+      pickupPin: generatePickupPin('seed-003'),
       dailySequence: 3,
       source: 'online',
       customerName: 'Nadia Putri',
-      customerEmail: 'nadia.putri@itpln.ac.id',
-      customerUnit: '202211018 · Teknik Elektro',
-      slotId: 'slot-1215',
-      slotTime: '12.15',
-      slotDateLabel: 'Hari ini',
+      customerUnit: 'Teknik Elektro · 2022',
+      pickupType: 'sekarang',
+      pickupLabel: 'Ambil Sekarang (~5 mnt)',
+      pickupTime: formatMinutesAsTime(nowMins + 4),
+      estimatedWaitMinutes: 5,
       items: [
         {
-          lineKey: 'menu-americano|t:iced|s:no sugar|a:addon-espresso|n:',
-          menuItemId: 'menu-americano',
-          name: 'Americano',
-          basePrice: 13000,
-          price: 18000,
+          lineKey: 'menu-edu-coffee|t:iced|s:less sugar|i:normal ice|a:|n:',
+          menuItemId: 'menu-edu-coffee',
+          name: 'Edu Coffee',
+          category: 'Coffee',
+          basePrice: 17000,
+          price: 17000,
           quantity: 1,
           temperature: 'Iced',
-          sugarLevel: 'No Sugar',
-          addons: [{ id: 'addon-espresso', name: 'Espresso Single Shot', price: 5000 }],
+          sugarLevel: 'Less Sugar',
+          iceLevel: 'Normal Ice',
+        },
+        {
+          lineKey: 'menu-croissant-butter|t:|s:|i:|a:|n:',
+          menuItemId: 'menu-croissant-butter',
+          name: 'Croissant Butter',
+          category: 'Pastry',
+          basePrice: 11000,
+          price: 11000,
+          quantity: 1,
         },
       ],
-      subtotal: 18000,
-      discount: 0,
-      total: 18000,
-      paymentMethod: 'ewallet',
+      subtotal: 28000,
+      discount: 2800,
+      voucherCode: 'ITPLN10',
+      total: 25200,
+      paymentMethod: 'qris',
       paymentStatus: 'Lunas',
       status: 'Diproses',
       history: [
         {
           status: 'Diterima',
-          time: '11.50',
+          time: tMinus3,
           actor: 'Sistem',
-          note: 'Pembayaran E-Wallet terverifikasi',
+          note: 'Pembayaran QRIS terverifikasi otomatis',
         },
-        { status: 'Diproses', time: '11.55', actor: 'Admin' },
+        { status: 'Diproses', time: tMinus1, actor: 'Barista' },
       ],
-      createdAt: 1700000080000,
+      createdAt: nowMs - 3 * 60_000,
     },
     {
-      id: 'order-002',
-      code: '002',
-      pickupPin: generatePickupPin(`${todayDate}-002`),
-      orderDate: todayDate,
+      id: 'seed-order-002',
+      code: 'A-002',
+      pickupPin: generatePickupPin('seed-002'),
       dailySequence: 2,
       source: 'online',
       customerName: 'Budi Santoso',
-      customerEmail: 'budi.santoso@itpln.ac.id',
       customerUnit: 'Dosen Teknik Mesin',
-      slotId: 'slot-1200',
-      slotTime: '12.00',
-      slotDateLabel: 'Hari ini',
+      pickupType: 'sekarang',
+      pickupLabel: 'Ambil Sekarang (~4 mnt)',
+      pickupTime: formatMinutesAsTime(nowMins),
+      estimatedWaitMinutes: 4,
       items: [
         {
-          lineKey: 'menu-croissant-butter|t:|s:|a:|n:',
-          menuItemId: 'menu-croissant-butter',
-          name: 'Croissant Butter',
-          basePrice: 11000,
-          price: 11000,
+          lineKey: 'menu-americano|t:iced|s:no sugar|i:less ice|a:|n:',
+          menuItemId: 'menu-americano',
+          name: 'Americano',
+          category: 'Coffee',
+          basePrice: 13000,
+          price: 13000,
           quantity: 1,
-        },
-        {
-          lineKey: 'menu-edu-coffee|t:hot|s:less sugar|a:|n:',
-          menuItemId: 'menu-edu-coffee',
-          name: 'Edu Coffee',
-          basePrice: 15000,
-          price: 15000,
-          quantity: 1,
-          temperature: 'Hot',
-          sugarLevel: 'Less Sugar',
+          temperature: 'Iced',
+          sugarLevel: 'No Sugar',
+          iceLevel: 'Less Ice',
         },
       ],
-      subtotal: 26000,
-      discount: 2600,
-      voucherCode: 'ITPLN10',
-      total: 23400,
-      paymentMethod: 'qris',
+      subtotal: 13000,
+      discount: 0,
+      total: 13000,
+      paymentMethod: 'ewallet',
+      ewalletProvider: 'GoPay',
       paymentStatus: 'Lunas',
       status: 'Siap diambil',
       history: [
         {
           status: 'Diterima',
-          time: '11.42',
+          time: tMinus10,
           actor: 'Sistem',
-          note: 'Pembayaran QRIS EduCafe terverifikasi',
+          note: 'Pembayaran E-Wallet (GoPay) terverifikasi otomatis',
         },
-        { status: 'Diproses', time: '11.46', actor: 'Admin' },
-        { status: 'Siap diambil', time: '11.54', actor: 'Barista' },
+        { status: 'Diproses', time: tMinus6, actor: 'Barista' },
+        { status: 'Siap diambil', time: tMinus3, actor: 'Barista' },
       ],
-      createdAt: 1700000040000,
+      createdAt: nowMs - 10 * 60_000,
     },
     {
-      id: 'order-001',
-      code: '001',
-      pickupPin: generatePickupPin(`${todayDate}-001`),
-      orderDate: todayDate,
+      id: 'seed-order-001',
+      code: 'A-001',
+      pickupPin: generatePickupPin('seed-001'),
       dailySequence: 1,
       source: 'online',
-      customerName: 'Fajar Hidayat',
-      customerEmail: 'fajar.hidayat@itpln.ac.id',
-      slotId: 'slot-1200',
-      slotTime: '12.00',
-      slotDateLabel: 'Hari ini',
+      customerName: 'Ayu Lestari',
+      customerUnit: 'Sistem Informasi · 2023',
+      pickupType: 'sekarang',
+      pickupLabel: 'Ambil Sekarang (~4 mnt)',
+      pickupTime: formatMinutesAsTime(nowMins - 12),
+      estimatedWaitMinutes: 4,
       items: [
         {
-          lineKey: 'menu-edu-coffee|t:iced|s:normal|a:|n:',
-          menuItemId: 'menu-edu-coffee',
-          name: 'Edu Coffee',
+          lineKey: 'menu-matcha-latte|t:iced|s:normal|i:normal ice|a:|n:',
+          menuItemId: 'menu-matcha-latte',
+          name: 'Matcha Latte',
+          category: 'Non Coffee',
           basePrice: 17000,
           price: 17000,
           quantity: 1,
           temperature: 'Iced',
           sugarLevel: 'Normal',
+          iceLevel: 'Normal Ice',
+        },
+        {
+          lineKey: 'menu-thai-tea|t:iced|s:less sugar|i:normal ice|a:|n:',
+          menuItemId: 'menu-thai-tea',
+          name: 'Thai Tea',
+          category: 'Tea',
+          basePrice: 17000,
+          price: 17000,
+          quantity: 1,
+          temperature: 'Iced',
+          sugarLevel: 'Less Sugar',
+          iceLevel: 'Normal Ice',
         },
       ],
-      subtotal: 17000,
-      discount: 0,
-      total: 17000,
+      subtotal: 34000,
+      discount: 5000,
+      voucherCode: 'PAGI5K',
+      total: 29000,
       paymentMethod: 'qris',
-      paymentStatus: 'Refund',
-      status: 'Dibatalkan',
-      cancelReason: 'Dibatalkan pelanggan sebelum diproses',
+      paymentStatus: 'Lunas',
+      status: 'Selesai',
+      rating: {
+        stars: 5,
+        comment: 'Cepat banget gak perlu ngantre panjang lagi di Edu!',
+        ratedAt: tMinus10,
+      },
       history: [
         {
           status: 'Diterima',
-          time: '11.35',
+          time: tMinus18,
           actor: 'Sistem',
-          note: 'Pembayaran QRIS EduCafe terverifikasi',
+          note: 'Pembayaran QRIS terverifikasi otomatis',
         },
-        {
-          status: 'Dibatalkan',
-          time: '11.39',
-          actor: 'Pelanggan',
-          note: 'Dibatalkan pelanggan sebelum diproses (otomatis refund)',
-        },
+        { status: 'Diproses', time: tMinus14, actor: 'Barista' },
+        { status: 'Siap diambil', time: tMinus10, actor: 'Barista' },
+        { status: 'Selesai', time: tMinus6, actor: 'Barista' },
       ],
-      createdAt: 1700000020000,
+      createdAt: nowMs - 18 * 60_000,
     },
   ];
 }
 
-export function createInitialCafeState(nowMs: number = Date.now()): CafeState {
-  const todayDate = formatDateKey(new Date(nowMs));
+export function createInitialCafeState(now: Date = new Date()): CafeState {
   return {
-    accounts: INITIAL_ACCOUNTS.map((acc) => ({ ...acc })),
     categories: [...INITIAL_CATEGORIES],
     menuItems: INITIAL_MENU_ITEMS.map((item) => ({
       ...item,
       variantPrices: item.variantPrices ? { ...item.variantPrices } : undefined,
       temperatureOptions: item.temperatureOptions ? [...item.temperatureOptions] : undefined,
       sugarOptions: item.sugarOptions ? [...item.sugarOptions] : undefined,
+      iceOptions: item.iceOptions ? [...item.iceOptions] : undefined,
       addons: item.addons ? item.addons.map((a) => ({ ...a })) : undefined,
     })),
-    slots: INITIAL_SLOTS.map((slot) => ({ ...slot })),
-    orders: createInitialOrders(todayDate),
+    orders: createSeedOrders(now),
     vouchers: INITIAL_VOUCHERS.map((v) => ({ ...v })),
     storeStatus: {
       isOpen: true,
       closedMessage:
-        'EduCafe ITPLN sedang jeda istirahat sementara. Pesanan online akan dibuka kembali segera.',
+        'EduCafe ITPLN sedang jeda istirahat sementara. Pemesanan akan dibuka kembali segera.',
       openHoursLabel: '08.00 – 17.00 WIB',
     },
-    minLeadMinutes: DEFAULT_MIN_LEAD_MINUTES,
-    orderSequenceDate: todayDate,
-    dailyOrderSequence: 5, // Next order today will be 006; resets to 001 on next day
-    serverClock: {
-      date: todayDate,
-      baseMinutes: DEFAULT_SERVER_START_MINUTES, // 12.00
-      anchorRealMs: nowMs,
-    },
+    dailyOrderSequence: 3, // Next customer order will be A-004
+    manualBaselineMinutes: MANUAL_QUEUE_BASELINE_MINUTES,
   };
 }

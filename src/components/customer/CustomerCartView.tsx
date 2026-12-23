@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CalendarClock,
+  Check,
   CheckCircle2,
   ChevronLeft,
-  Clock,
   CreditCard,
+  Loader2,
   Minus,
   Plus,
   QrCode,
@@ -11,25 +13,24 @@ import {
   ShoppingBag,
   Tag,
   Trash2,
+  User,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
 import {
   calculateCartTotal,
+  estimateExpressWaitMinutes,
   evaluateVoucher,
   formatCustomizationSummary,
-  formatMinutesAsTime,
   formatRupiah,
-  getEarliestPickupSlotMinutes,
+  generateUpcomingPickupSlots,
   getPaymentMethodLabel,
-  getSlotAvailability,
-  getTotalQtyInCartForProduct,
   getUnitPriceWithAddons,
   getVariantBasePrice,
-  sortPickupSlots,
 } from '../../domain/cafeLogic';
-import type { PaymentMethod } from '../../domain/types';
+import type { EwalletProvider, PaymentMethod, PickupType } from '../../domain/types';
 import { QrCodeSvg } from '../QrCodeSvg';
 
 interface CustomerCartViewProps {
@@ -37,95 +38,61 @@ interface CustomerCartViewProps {
   onOrderConfirmed: () => void;
 }
 
-const PAYMENT_OPTIONS: Array<{
-  id: PaymentMethod;
-  label: string;
-  desc: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  {
-    id: 'qris',
-    label: 'QRIS EduCafe',
-    desc: 'Scan & verifikasi instan',
-    icon: QrCode,
-  },
-  {
-    id: 'ewallet',
-    label: 'E-Wallet',
-    desc: 'GoPay / OVO / Dana',
-    icon: Wallet,
-  },
-  {
-    id: 'kasir',
-    label: 'Bayar di Kasir',
-    desc: 'Tunai saat ambil pesanan',
-    icon: CreditCard,
-  },
+const EWALLET_PROVIDERS: EwalletProvider[] = ['GoPay', 'OVO', 'DANA', 'ShopeePay'];
+
+const QUICK_NAMES = [
+  { name: 'Raka Pratama', unit: 'TI · 2023' },
+  { name: 'Dina Maharani', unit: 'Teknik Elektro · 2022' },
+  { name: 'Pak Hendra', unit: 'Dosen ITPLN' },
 ];
 
-export function CustomerCartView({
-  onBack,
-  onOrderConfirmed,
-}: CustomerCartViewProps) {
-  const { state, serverTime, cart, updateCartQty, removeCartItem, placeOrder } = useCafe();
+export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewProps) {
+  const {
+    state,
+    now,
+    customerProfile,
+    cart,
+    updateCartQty,
+    removeCartItem,
+    placeOrder,
+  } = useCafe();
 
-  const sortedSlots = useMemo(() => sortPickupSlots(state.slots), [state.slots]);
-
-  const slotEntries = useMemo(() => {
-    return sortedSlots.map((slot) => ({
-      slot,
-      availability: getSlotAvailability(
-        slot,
-        state.orders,
-        serverTime.minutes,
-        state.minLeadMinutes,
-        state.storeStatus.isOpen
-      ),
-    }));
-  }, [
-    sortedSlots,
-    state.orders,
-    serverTime.minutes,
-    state.minLeadMinutes,
-    state.storeStatus.isOpen,
-  ]);
-
-  const earliestSelectableSlot = useMemo(
-    () => slotEntries.find((entry) => entry.availability.isSelectable)?.slot ?? null,
-    [slotEntries]
-  );
-
-  const earliestSlotMinutes = getEarliestPickupSlotMinutes(
-    serverTime.minutes,
-    state.minLeadMinutes
-  );
-  const earliestSlotTimeLabel =
-    earliestSlotMinutes >= 1440 ? 'Besok' : formatMinutesAsTime(earliestSlotMinutes);
-
-  const [selectedSlotId, setSelectedSlotId] = useState<string>(
-    () => earliestSelectableSlot?.id ?? ''
-  );
+  const [customerName, setCustomerName] = useState(customerProfile.name);
+  const [customerUnit, setCustomerUnit] = useState(customerProfile.unitOrNim);
+  const [pickupType, setPickupType] = useState<PickupType>('sekarang');
+  const [selectedSlotTime, setSelectedSlotTime] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('qris');
+  const [ewalletProvider, setEwalletProvider] = useState<EwalletProvider>('GoPay');
   const [voucherInput, setVoucherInput] = useState('');
-  const [appliedVoucherCode, setAppliedVoucherCode] = useState<string>('');
-  const [voucherMessage, setVoucherMessage] = useState<{
-    type: 'error' | 'success';
-    text: string;
-  } | null>(null);
+  const [appliedVoucher, setAppliedVoucher] = useState('');
+  const [voucherMsg, setVoucherMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [orderNote, setOrderNote] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  // Simulated QRIS / E-Wallet Payment Modal
+  // Realistic Payment Modal State
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
-  const [paymentSecondsLeft, setPaymentSecondsLeft] = useState(300);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(300);
+
+  const slots = useMemo(
+    () => generateUpcomingPickupSlots(state.orders, now, 6),
+    [state.orders, now]
+  );
+
+  useEffect(() => {
+    if (!selectedSlotTime && slots.length > 0) {
+      const firstOpen = slots.find((s) => !s.isFull) ?? slots[0];
+      setSelectedSlotTime(firstOpen.timeLabel);
+    }
+  }, [slots, selectedSlotTime]);
 
   useEffect(() => {
     if (!paymentModalOpen) return;
-    setPaymentSecondsLeft(300);
-    const interval = window.setInterval(() => {
-      setPaymentSecondsLeft((sec) => (sec > 0 ? sec - 1 : 0));
+    setSecondsLeft(300);
+    const timer = window.setInterval(() => {
+      setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
     }, 1000);
-    return () => window.clearInterval(interval);
+    return () => window.clearInterval(timer);
   }, [paymentModalOpen]);
 
   const detailedItems = useMemo(() => {
@@ -136,192 +103,372 @@ export function CustomerCartView({
         if (!product) return null;
         const basePrice = getVariantBasePrice(product, entry.temperature);
         const unitPrice = getUnitPriceWithAddons(basePrice, entry.addons);
-        const totalProductInCart = getTotalQtyInCartForProduct(cart, product.id);
-        return { entry, product, unitPrice, totalProductInCart };
+        return { entry, product, unitPrice };
       })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [cart, state.menuItems]);
 
   const subtotal = calculateCartTotal(cart, state.menuItems);
+  const expressWait = estimateExpressWaitMinutes(state.orders, cart, state.menuItems);
+  const savedMins = Math.max(0, state.manualBaselineMinutes - expressWait);
 
   const voucherEval = useMemo(
-    () => evaluateVoucher(appliedVoucherCode, subtotal, state.vouchers),
-    [appliedVoucherCode, subtotal, state.vouchers]
+    () => evaluateVoucher(appliedVoucher, subtotal, state.vouchers),
+    [appliedVoucher, subtotal, state.vouchers]
   );
   const discount = voucherEval.valid ? voucherEval.discount : 0;
   const finalTotal = Math.max(0, subtotal - discount);
+  const activeVouchers = useMemo(() => state.vouchers.filter((v) => v.isActive), [state.vouchers]);
 
-  const activeVouchers = useMemo(
-    () => state.vouchers.filter((v) => v.isActive),
-    [state.vouchers]
-  );
-
-  const activeEntry = slotEntries.find((e) => e.slot.id === selectedSlotId) ?? null;
-  const activeSlot = activeEntry?.slot ?? null;
-  const isSelectedSlotAvailable = activeEntry?.availability.isSelectable ?? false;
-
-  const applyVoucherCode = (rawCode: string) => {
-    const trimmed = rawCode.trim().toUpperCase();
-    setVoucherInput(trimmed);
+  const applyVoucherCode = (code: string) => {
+    const trimmed = code.trim().toUpperCase();
     if (!trimmed) {
-      setAppliedVoucherCode('');
-      setVoucherMessage(null);
+      setAppliedVoucher('');
+      setVoucherMsg(null);
       return;
     }
-    const evalResult = evaluateVoucher(trimmed, subtotal, state.vouchers);
-    if (!evalResult.valid) {
-      setAppliedVoucherCode('');
-      setVoucherMessage({
-        type: 'error',
-        text: evalResult.error ?? 'Kode promo tidak valid.',
+    const res = evaluateVoucher(trimmed, subtotal, state.vouchers);
+    if (!res.valid) {
+      setAppliedVoucher('');
+      setVoucherMsg({ ok: false, text: res.error ?? 'Voucher tidak valid.' });
+    } else {
+      setAppliedVoucher(trimmed);
+      setVoucherInput(trimmed);
+      setVoucherMsg({
+        ok: true,
+        text: `Promo ${trimmed} aktif! Hemat ${formatRupiah(res.discount)}.`,
       });
-      return;
     }
-    setAppliedVoucherCode(evalResult.voucher!.code);
-    setVoucherMessage({
-      type: 'success',
-      text: `Promo ${evalResult.voucher!.code} diterapkan (-${formatRupiah(evalResult.discount)})`,
-    });
+  };
+
+  const validateBeforeCheckout = (): boolean => {
+    setFormError(null);
+    if (!state.storeStatus.isOpen) {
+      setFormError(state.storeStatus.closedMessage);
+      return false;
+    }
+    if (cart.length === 0) {
+      setFormError('Keranjang masih kosong.');
+      return false;
+    }
+    if (customerName.trim().length < 2) {
+      setFormError('Silakan masukkan nama pemesan terlebih dahulu.');
+      return false;
+    }
+    if (pickupType === 'terjadwal') {
+      const slot = slots.find((s) => s.timeLabel === selectedSlotTime);
+      if (!slot || slot.isFull) {
+        setFormError('Pilih jadwal pengambilan yang masih tersedia.');
+        return false;
+      }
+    }
+    return true;
   };
 
   const finalizeOrder = () => {
-    const result = placeOrder({
-      slotId: selectedSlotId,
+    const res = placeOrder({
+      customerName: customerName.trim(),
+      customerUnit: customerUnit.trim(),
+      pickupType,
+      scheduledSlotTime: pickupType === 'terjadwal' ? selectedSlotTime : undefined,
       paymentMethod,
-      voucherCode: voucherEval.valid ? appliedVoucherCode : undefined,
-      orderNote,
+      ewalletProvider: paymentMethod === 'ewallet' ? ewalletProvider : undefined,
+      voucherCode: voucherEval.valid ? appliedVoucher : undefined,
+      orderNote: orderNote.trim(),
     });
-    if (result.error) {
+    if (res.error) {
+      setFormError(res.error);
       setPaymentModalOpen(false);
-      setError(result.error);
+      setVerifyingPayment(false);
       return;
     }
     setPaymentModalOpen(false);
-    setError(null);
+    setVerifyingPayment(false);
     onOrderConfirmed();
   };
 
-  const handleConfirmClick = () => {
-    if (!state.storeStatus.isOpen) {
-      setError(state.storeStatus.closedMessage);
-      return;
-    }
-    if (!selectedSlotId) {
-      setError('Pilih jadwal pickup yang tersedia terlebih dahulu.');
-      return;
-    }
-    if (activeEntry && !activeEntry.availability.isSelectable) {
-      // Run placeOrder directly to surface authoritative server-time error message
-      finalizeOrder();
-      return;
-    }
+  const handleCheckoutClick = () => {
+    if (!validateBeforeCheckout()) return;
     if (paymentMethod === 'kasir') {
       finalizeOrder();
-      return;
+    } else {
+      setPaymentModalOpen(true);
     }
-    // Open simulated QRIS / E-Wallet payment verification sheet
-    setError(null);
-    setPaymentModalOpen(true);
   };
 
-  const countdownLabel = `${String(Math.floor(paymentSecondsLeft / 60)).padStart(2, '0')}:${String(
-    paymentSecondsLeft % 60
-  ).padStart(2, '0')}`;
+  const handleConfirmOnlinePayment = () => {
+    if (verifyingPayment) return;
+    setVerifyingPayment(true);
+    window.setTimeout(() => {
+      finalizeOrder();
+    }, 850);
+  };
+
+  if (detailedItems.length === 0) {
+    return (
+      <div className="max-w-lg mx-auto py-8 text-center">
+        <div className="rounded-3xl bg-white border border-[#E2EAE5] p-10 shadow-2xs">
+          <div className="w-14 h-14 rounded-2xl bg-[#EEF6F2] text-[#0F6B54] flex items-center justify-center mx-auto">
+            <ShoppingBag className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 text-xl font-extrabold text-[#111F19]">Keranjang masih kosong</h1>
+          <p className="mt-1.5 text-sm text-[#52665E]">
+            Tambahkan minuman atau makanan dari katalog EduCafe untuk mulai memesan.
+          </p>
+          <button
+            type="button"
+            onClick={onBack}
+            className="mt-6 h-11 px-6 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-bold transition-colors"
+          >
+            Lihat Menu EduCafe
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
+  const ss = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <div className="pb-28 lg:pb-12">
-      {/* Header matching Concept Page 3 */}
+    <div className="space-y-6">
+      {/* Header */}
       <div className="flex items-center gap-3">
         <button
           type="button"
           onClick={onBack}
           aria-label="Kembali ke menu"
-          className="w-11 h-11 rounded-xl bg-white border border-[#DCE6E0] hover:border-[#0F6B54] text-[#12211B] flex items-center justify-center transition-colors focus-ring-green shrink-0"
+          className="w-10 h-10 rounded-xl bg-white border border-[#DCE6E0] hover:border-[#0F6B54] text-[#111F19] flex items-center justify-center transition-colors"
         >
           <ChevronLeft className="w-5 h-5" aria-hidden="true" />
         </button>
-        <h1 className="text-2xl font-extrabold tracking-tight text-[#12211B]">
-          Keranjang &amp; Checkout
-        </h1>
+        <div>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#111F19]">
+            Checkout Pesanan
+          </h1>
+          <p className="text-xs sm:text-sm text-[#52665E]">
+            Langsung masuk layar Barista begitu pesanan dikonfirmasi.
+          </p>
+        </div>
       </div>
 
-      {detailedItems.length === 0 ? (
-        <div className="mt-8 rounded-2xl bg-white border border-[#E2EAE5] p-10 text-center max-w-lg mx-auto">
-          <ShoppingBag
-            className="w-10 h-10 text-[#9BB0A5] mx-auto mb-3"
-            aria-hidden="true"
-          />
-          <h2 className="text-lg font-bold text-[#12211B]">Keranjang masih kosong</h2>
-          <p className="mt-1 text-sm text-[#52665E]">
-            Pilih kopi, minuman non-kopi, atau makanan dari menu EduCafe terlebih dahulu.
-          </p>
-          <button
-            type="button"
-            onClick={onBack}
-            className="mt-5 h-11 px-5 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-semibold transition-colors focus-ring-green"
-          >
-            Lihat menu EduCafe
-          </button>
-        </div>
-      ) : (
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left Column: Items, Voucher, Payment & Pickup Slots */}
-          <div className="lg:col-span-7 space-y-7">
-            {/* Cart Items List */}
-            <section aria-label="Daftar item di keranjang" className="space-y-3">
-              {detailedItems.map(({ entry, product, unitPrice, totalProductInCart }) => {
-                const customSummary = formatCustomizationSummary(entry);
-                const canIncrement = totalProductInCart < product.stock;
-                return (
-                  <div
-                    key={entry.key}
-                    className="rounded-2xl bg-white border border-[#E2EAE5] p-4 flex items-center justify-between gap-4"
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column: Pickup, Customer Info, Items, Payment */}
+        <div className="lg:col-span-7 space-y-5">
+          {/* 1. Waktu Pengambilan */}
+          <section className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-[#111F19]">1. Waktu Pengambilan</h2>
+              <span className="text-[11px] font-bold text-[#0F6B54] bg-[#E8F5EF] px-2.5 py-0.5 rounded-full">
+                Hemat ~{savedMins} mnt antrean
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setPickupType('sekarang')}
+                className={`p-4 rounded-2xl border text-left transition-all ${
+                  pickupType === 'sekarang'
+                    ? 'border-[#0F6B54] bg-[#EEF7F3] ring-1 ring-[#0F6B54]'
+                    : 'border-[#E2EAE5] bg-white hover:border-[#B6CFC2]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#111F19]">
+                    <Zap className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
+                    Ambil Sekarang
+                  </span>
+                  <span className="text-[11px] font-bold text-[#0F6B54]">Express</span>
+                </div>
+                <p className="mt-1 text-xs text-[#4F635B]">
+                  Langsung diracik barista · Estimasi siap <strong>~{expressWait} menit</strong>.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPickupType('terjadwal')}
+                className={`p-4 rounded-2xl border text-left transition-all ${
+                  pickupType === 'terjadwal'
+                    ? 'border-[#0F6B54] bg-[#EEF7F3] ring-1 ring-[#0F6B54]'
+                    : 'border-[#E2EAE5] bg-white hover:border-[#B6CFC2]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#111F19]">
+                    <CalendarClock className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
+                    Jadwalkan Ambil
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#52665E]">Pre-Order</span>
+                </div>
+                <p className="mt-1 text-xs text-[#4F635B]">
+                  Pesan dari kelas, ambil pas jam istirahat tanpa antre.
+                </p>
+              </button>
+            </div>
+
+            {pickupType === 'terjadwal' && (
+              <div className="pt-1">
+                <p className="text-xs font-bold text-[#3C5149] mb-2">
+                  Pilih jam pengambilan (WIB):
+                </p>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {slots.map((slot) => {
+                    const active = selectedSlotTime === slot.timeLabel;
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        disabled={slot.isFull}
+                        onClick={() => setSelectedSlotTime(slot.timeLabel)}
+                        className={`py-2.5 px-2 rounded-xl border text-center transition-all ${
+                          active
+                            ? 'border-[#0F6B54] bg-[#0F6B54] text-white'
+                            : slot.isFull
+                              ? 'border-[#E7ECE9] bg-[#F5F7F6] text-[#9AA8A1]'
+                              : 'border-[#DCE6E0] bg-white text-[#111F19] hover:border-[#0F6B54]'
+                        }`}
+                      >
+                        <span className="block text-sm font-mono font-bold tabular-nums">
+                          {slot.timeLabel}
+                        </span>
+                        <span
+                          className={`block text-[10px] mt-0.5 ${
+                            active ? 'text-[#D1FAE5]' : 'text-[#60756C]'
+                          }`}
+                        >
+                          {slot.isFull ? 'Penuh' : `Sisa ${slot.remaining}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 2. Data Pemesan (Guest Checkout) */}
+          <section className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-[#111F19] inline-flex items-center gap-2">
+                <User className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
+                2. Data Pemesan
+              </h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {QUICK_NAMES.map((preset) => (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    onClick={() => {
+                      setCustomerName(preset.name);
+                      setCustomerUnit(preset.unit);
+                      setFormError(null);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#F1F6F3] hover:bg-[#E2EFE8] text-[11px] font-semibold text-[#2E4A3E] transition-colors"
                   >
-                    <div className="min-w-0 flex-1">
-                      <h2 className="text-base font-bold text-[#12211B] truncate">
-                        {product.name}
-                      </h2>
-                      {customSummary && (
-                        <p className="mt-0.5 text-xs text-[#52665E]">
-                          {customSummary}
-                        </p>
+                    {preset.name.split(' ')[0]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="checkout-name"
+                  className="block text-xs font-bold text-[#3C5149] mb-1"
+                >
+                  Nama Pemesan <span className="text-[#DC2626]">*</span>
+                </label>
+                <input
+                  id="checkout-name"
+                  type="text"
+                  required
+                  value={customerName}
+                  onChange={(e) => {
+                    setCustomerName(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder="Nama panggilan untuk dipanggil"
+                  className="w-full h-11 px-3.5 rounded-xl border border-[#DCE6E0] bg-[#FAFDFB] text-sm text-[#111F19] focus:outline-none focus:border-[#0F6B54] focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="checkout-unit"
+                  className="block text-xs font-bold text-[#3C5149] mb-1"
+                >
+                  NIM / Prodi / Unit <span className="font-normal text-[#6C8078]">(opsional)</span>
+                </label>
+                <input
+                  id="checkout-unit"
+                  type="text"
+                  value={customerUnit}
+                  onChange={(e) => setCustomerUnit(e.target.value)}
+                  placeholder="Contoh: TI 2023 / Dosen"
+                  className="w-full h-11 px-3.5 rounded-xl border border-[#DCE6E0] bg-[#FAFDFB] text-sm text-[#111F19] focus:outline-none focus:border-[#0F6B54] focus:bg-white"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* 3. Rincian Pesanan */}
+          <section className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-3.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-extrabold text-[#111F19]">3. Rincian Pesanan</h2>
+              <button
+                type="button"
+                onClick={onBack}
+                className="text-xs font-bold text-[#0F6B54] hover:underline"
+              >
+                + Tambah menu
+              </button>
+            </div>
+
+            <div className="divide-y divide-[#EEF3F0]">
+              {detailedItems.map(({ entry, product, unitPrice }) => {
+                const summary = formatCustomizationSummary(entry);
+                return (
+                  <div key={entry.key} className="py-3 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#111F19]">{product.name}</p>
+                      {summary && (
+                        <p className="text-xs text-[#5A6E66] mt-0.5 leading-snug">{summary}</p>
                       )}
-                      {entry.note && (
-                        <p className="mt-0.5 text-xs italic text-[#0F6B54]">
-                          Catatan: “{entry.note}”
-                        </p>
-                      )}
-                      <p className="mt-1 text-sm font-semibold text-[#12211B] tabular-nums">
-                        {formatRupiah(unitPrice)}
+                      <p className="text-xs font-extrabold text-[#0F6B54] tabular-nums mt-1">
+                        {formatRupiah(unitPrice * entry.quantity)}
                       </p>
                     </div>
 
-                    <div className="inline-flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="inline-flex items-center gap-1 rounded-xl border border-[#DCE6E0] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(entry.key, -1)}
+                          aria-label={`Kurangi ${product.name}`}
+                          className="w-7 h-7 rounded-lg hover:bg-[#F2F7F4] flex items-center justify-center"
+                        >
+                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <span className="w-6 text-center text-xs font-extrabold tabular-nums">
+                          {entry.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(entry.key, 1)}
+                          aria-label={`Tambah ${product.name}`}
+                          className="w-7 h-7 rounded-lg hover:bg-[#F2F7F4] flex items-center justify-center"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        aria-label={`Kurangi ${product.name}`}
-                        onClick={() => updateCartQty(entry.key, -1)}
-                        className="w-10 h-10 rounded-xl bg-white border border-[#D4DFD9] hover:border-[#0F6B54] text-[#12211B] flex items-center justify-center transition-colors focus-ring-green"
-                      >
-                        <Minus className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                      <span className="w-6 text-center text-base font-bold text-[#12211B] tabular-nums">
-                        {entry.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Tambah ${product.name}`}
-                        disabled={!canIncrement}
-                        onClick={() => updateCartQty(entry.key, 1)}
-                        className="w-10 h-10 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] disabled:opacity-40 text-white flex items-center justify-center transition-colors focus-ring-green"
-                      >
-                        <Plus className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Hapus ${product.name}`}
                         onClick={() => removeCartItem(entry.key)}
-                        className="w-9 h-10 rounded-xl text-[#788A82] hover:text-[#B91C1C] hover:bg-[#FEF2F2] flex items-center justify-center transition-colors"
+                        aria-label={`Hapus ${product.name}`}
+                        className="w-8 h-8 rounded-lg text-[#9AA8A1] hover:text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center transition-colors"
                       >
                         <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
@@ -329,501 +476,312 @@ export function CustomerCartView({
                   </div>
                 );
               })}
-            </section>
+            </div>
 
-            {/* Pickup Slot Selector (15-minute schedule + server lead time) */}
-            <section aria-labelledby="pickup-slot-heading">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2
-                  id="pickup-slot-heading"
-                  className="text-lg font-bold text-[#12211B]"
+            <input
+              type="text"
+              maxLength={100}
+              value={orderNote}
+              onChange={(e) => setOrderNote(e.target.value)}
+              placeholder="Catatan tambahan pesanan (opsional, mis. pakai kantong kertas)"
+              className="w-full h-10 px-3.5 rounded-xl border border-[#DCE6E0] bg-[#FAFDFB] text-xs sm:text-sm text-[#111F19] focus:outline-none focus:border-[#0F6B54] focus:bg-white"
+            />
+          </section>
+
+          {/* 4. Metode Pembayaran */}
+          <section className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-3.5">
+            <h2 className="text-base font-extrabold text-[#111F19]">4. Metode Pembayaran</h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'qris',
+                    label: 'QRIS',
+                    desc: 'Instan · Semua bank',
+                    icon: QrCode,
+                    badge: 'Tercepat',
+                  },
+                  {
+                    id: 'ewallet',
+                    label: 'E-Wallet',
+                    desc: 'GoPay / OVO / DANA',
+                    icon: Wallet,
+                    badge: undefined,
+                  },
+                  {
+                    id: 'kasir',
+                    label: 'Bayar di Kasir',
+                    desc: 'Tunai saat ambil',
+                    icon: CreditCard,
+                    badge: undefined,
+                  },
+                ] satisfies Array<{
+                  id: PaymentMethod;
+                  label: string;
+                  desc: string;
+                  icon: React.ComponentType<{ className?: string }>;
+                  badge?: string;
+                }>
+              ).map(({ id, label, desc, icon: Icon, badge }) => {
+                const active = paymentMethod === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setPaymentMethod(id)}
+                    className={`p-3.5 rounded-2xl border text-left transition-all ${
+                      active
+                        ? 'border-[#0F6B54] bg-[#EEF7F3] ring-1 ring-[#0F6B54]'
+                        : 'border-[#E2EAE5] bg-white hover:border-[#B6CFC2]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <Icon className="w-4.5 h-4.5 text-[#0F6B54]" aria-hidden="true" />
+                      {badge && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#0F6B54] text-white">
+                          {badge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-2 text-sm font-extrabold text-[#111F19]">{label}</p>
+                    <p className="text-[11px] text-[#5A6E66] mt-0.5">{desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {paymentMethod === 'ewallet' && (
+              <div className="pt-1 flex flex-wrap gap-2">
+                {EWALLET_PROVIDERS.map((provider) => (
+                  <button
+                    key={provider}
+                    type="button"
+                    onClick={() => setEwalletProvider(provider)}
+                    className={`h-9 px-3.5 rounded-xl border text-xs font-bold transition-all ${
+                      ewalletProvider === provider
+                        ? 'border-[#0F6B54] bg-[#0F6B54] text-white'
+                        : 'border-[#DCE6E0] bg-white text-[#2E423A] hover:border-[#0F6B54]'
+                    }`}
+                  >
+                    {provider}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Right Column: Voucher & Summary Sticky Card */}
+        <aside className="lg:col-span-5 sticky top-22 space-y-4">
+          {/* Voucher Card */}
+          <div className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-3">
+            <h2 className="text-sm font-extrabold text-[#111F19] inline-flex items-center gap-2">
+              <Tag className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
+              Voucher Promo Kampus
+            </h2>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={voucherInput}
+                onChange={(e) => setVoucherInput(e.target.value.toUpperCase())}
+                placeholder="Masukkan kode promo"
+                className="flex-1 h-10 px-3 rounded-xl border border-[#DCE6E0] bg-[#FAFDFB] text-xs font-mono font-bold uppercase focus:outline-none focus:border-[#0F6B54] focus:bg-white"
+              />
+              {appliedVoucher ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppliedVoucher('');
+                    setVoucherInput('');
+                    setVoucherMsg(null);
+                  }}
+                  className="h-10 px-3.5 rounded-xl bg-[#FEF2F2] text-[#B91C1C] text-xs font-bold"
                 >
-                  Pilih jadwal pickup
-                </h2>
-                <span className="text-xs font-semibold text-[#0F6B54] bg-[#E5F2EC] px-2.5 py-1 rounded-full tabular-nums">
-                  Slot per 15 menit
-                </span>
-              </div>
+                  Hapus
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => applyVoucherCode(voucherInput)}
+                  className="h-10 px-4 rounded-xl bg-[#111F19] hover:bg-[#0F6B54] text-white text-xs font-bold transition-colors"
+                >
+                  Pakai
+                </button>
+              )}
+            </div>
 
-              {/* Authoritative Server Time & Lead Time Info Strip */}
-              <div className="mt-3 rounded-2xl bg-white border border-[#DCE6E0] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-[#344940]">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#12211B] tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-[#0F6B54]" aria-hidden="true" />
-                    Jam server {serverTime.timeLabel}
-                  </span>
-                  <span aria-hidden="true" className="text-[#B8C7BF]">
-                    ·
-                  </span>
-                  <span className="tabular-nums">
-                    Jeda minimal{' '}
-                    <strong className="text-[#12211B]">
-                      {state.minLeadMinutes} menit
-                    </strong>
-                  </span>
-                  <span aria-hidden="true" className="text-[#B8C7BF]">
-                    ·
-                  </span>
-                  <span className="tabular-nums">
-                    Paling cepat{' '}
-                    <strong className="text-[#0F6B54]">
-                      {earliestSlotTimeLabel}
-                    </strong>
-                  </span>
-                </div>
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#52665E]">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#0F6B54]" aria-hidden="true" />
-                  Dicek ulang saat Konfirmasi
-                </span>
-              </div>
-
-              <div
-                role="radiogroup"
-                aria-label="Jadwal pickup"
-                className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-3"
+            {voucherMsg && (
+              <p
+                className={`text-xs font-semibold ${
+                  voucherMsg.ok ? 'text-[#0E6A4C]' : 'text-[#DC2626]'
+                }`}
               >
-                {slotEntries.map(({ slot, availability }) => {
-                  const disabled = !availability.isSelectable;
-                  const selected = selectedSlotId === slot.id && !disabled;
-                  const isEarliestOption =
-                    earliestSelectableSlot?.id === slot.id &&
-                    slot.dateLabel === 'Hari ini';
+                {voucherMsg.text}
+              </p>
+            )}
 
-                  let statusText = `Sisa ${availability.remaining}`;
-                  if (availability.isStoreClosed) {
-                    statusText = 'Toko tutup';
-                  } else if (availability.isClosed) {
-                    statusText = 'Slot ditutup';
-                  } else if (availability.isPast) {
-                    statusText = 'Sudah lewat';
-                  } else if (availability.isTooSoon) {
-                    statusText = `Jeda < ${state.minLeadMinutes} mnt`;
-                  } else if (availability.isFull) {
-                    statusText = 'Penuh';
-                  }
-
+            {activeVouchers.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {activeVouchers.map((v) => {
+                  const isApplied = appliedVoucher === v.code;
                   return (
                     <button
-                      key={slot.id}
+                      key={v.code}
                       type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      disabled={disabled}
-                      onClick={() => {
-                        setSelectedSlotId(slot.id);
-                        setError(null);
-                      }}
-                      className={`text-left rounded-2xl p-4 border transition-all focus-ring-green ${
-                        disabled
-                          ? 'bg-[#ECEFED] border-[#E0E4E1] text-[#7D8A84]'
-                          : selected
-                            ? 'bg-[#E5F2EC] border-[#0F6B54] ring-1 ring-[#0F6B54]'
-                            : 'bg-white border-[#DCE5DF] hover:border-[#0F6B54]'
+                      onClick={() => applyVoucherCode(v.code)}
+                      className={`px-2.5 py-1.5 rounded-xl border text-left text-[11px] transition-all ${
+                        isApplied
+                          ? 'border-[#0F6B54] bg-[#E8F5EF] text-[#0B5643]'
+                          : 'border-[#DCE6E0] bg-[#FAFDFB] hover:border-[#0F6B54] text-[#2F443C]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-base font-bold tabular-nums ${
-                            disabled
-                              ? 'text-[#73807A]'
-                              : selected
-                                ? 'text-[#0F6B54]'
-                                : 'text-[#12211B]'
-                          }`}
-                        >
-                          {slot.startTime}
-                        </span>
-                        {isEarliestOption ? (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#0F6B54]/10 text-[#0F6B54] whitespace-nowrap">
-                            Paling cepat
-                          </span>
-                        ) : slot.dateLabel !== 'Hari ini' ? (
-                          <span className="text-xs font-semibold text-[#52665E]">
-                            {slot.dateLabel}
-                          </span>
-                        ) : null}
-                      </div>
-                      <p
-                        className={`mt-1 text-sm tabular-nums ${
-                          disabled
-                            ? 'text-[#7D8A84] font-medium'
-                            : selected
-                              ? 'text-[#0F6B54] font-semibold'
-                              : 'text-[#52665E]'
-                        }`}
-                      >
-                        {statusText}
-                      </p>
+                      <span className="font-mono font-extrabold">{v.code}</span>
+                      <span className="ml-1.5 text-[#5A6E66]">{v.title}</span>
                     </button>
                   );
                 })}
               </div>
-
-              <div className="mt-4 space-y-1.5 text-xs sm:text-sm text-[#52665E]">
-                <p>
-                  Jam slot bukan jam wajib — jika pesanan sudah{' '}
-                  <strong className="text-[#12211B]">Siap diambil</strong> lebih awal,
-                  kamu boleh langsung mengambilnya.
-                </p>
-                <p>Pesanan bisa dibatalkan selama statusnya masih Diterima.</p>
-              </div>
-            </section>
-
-            {/* Payment Method & Order Notes */}
-            <section
-              aria-labelledby="payment-method-heading"
-              className="rounded-2xl bg-white border border-[#E2EAE5] p-5 space-y-5"
-            >
-              <div>
-                <h2
-                  id="payment-method-heading"
-                  className="text-base font-bold text-[#12211B]"
-                >
-                  Metode pembayaran
-                </h2>
-                <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {PAYMENT_OPTIONS.map((opt) => {
-                    const Icon = opt.icon;
-                    const active = paymentMethod === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setPaymentMethod(opt.id)}
-                        className={`p-3.5 rounded-xl border text-left transition-all focus-ring-green ${
-                          active
-                            ? 'bg-[#E5F2EC] border-[#0F6B54] ring-1 ring-[#0F6B54]'
-                            : 'bg-white border-[#DCE5DF] hover:border-[#0F6B54]'
-                        }`}
-                      >
-                        <Icon
-                          className={`w-5 h-5 ${
-                            active ? 'text-[#0F6B54]' : 'text-[#52665E]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <p className="mt-2 text-sm font-bold text-[#12211B]">
-                          {opt.label}
-                        </p>
-                        <p className="text-[11px] text-[#52665E]">{opt.desc}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Promo / Voucher Input */}
-              <div className="pt-4 border-t border-[#EBF0ED]">
-                <label
-                  htmlFor="voucher-code-input"
-                  className="block text-sm font-bold text-[#12211B] mb-2"
-                >
-                  Kode promo / voucher kampus
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="voucher-code-input"
-                    type="text"
-                    value={voucherInput}
-                    onChange={(e) => setVoucherInput(e.target.value.toUpperCase())}
-                    placeholder="Masukkan kode (misal: ITPLN10)"
-                    className="flex-1 h-11 px-3.5 rounded-xl border border-[#D4DDD8] font-mono text-sm uppercase text-[#12211B] placeholder:normal-case placeholder:font-sans placeholder:text-[#7E9088] focus:outline-none focus:border-[#0F6B54]"
-                  />
-                  {appliedVoucherCode ? (
-                    <button
-                      type="button"
-                      onClick={() => applyVoucherCode('')}
-                      className="h-11 px-4 rounded-xl border border-[#D4DDD8] text-xs font-bold text-[#52665E] hover:text-[#B91C1C]"
-                    >
-                      Hapus
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => applyVoucherCode(voucherInput)}
-                      className="h-11 px-4 rounded-xl bg-[#132620] hover:bg-[#0F6B54] text-white text-sm font-semibold transition-colors"
-                    >
-                      Pakai
-                    </button>
-                  )}
-                </div>
-
-                {activeVouchers.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {activeVouchers.map((v) => {
-                      const isApplied = appliedVoucherCode === v.code;
-                      return (
-                        <button
-                          key={v.code}
-                          type="button"
-                          onClick={() => applyVoucherCode(v.code)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
-                            isApplied
-                              ? 'bg-[#0F6B54] border-[#0F6B54] text-white'
-                              : 'bg-[#F5F9F7] border-[#D7E4DD] text-[#0F6B54] hover:border-[#0F6B54]'
-                          }`}
-                        >
-                          <Tag className="w-3 h-3" aria-hidden="true" />
-                          <span className="font-mono">{v.code}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {voucherMessage && (
-                  <p
-                    role={voucherMessage.type === 'error' ? 'alert' : 'status'}
-                    className={`mt-2 text-xs font-semibold ${
-                      voucherMessage.type === 'error'
-                        ? 'text-[#B91C1C]'
-                        : 'text-[#0F6B54]'
-                    }`}
-                  >
-                    {voucherMessage.text}
-                  </p>
-                )}
-              </div>
-
-              {/* Order Note */}
-              <div className="pt-4 border-t border-[#EBF0ED]">
-                <label
-                  htmlFor="order-note-input"
-                  className="block text-sm font-bold text-[#12211B] mb-1.5"
-                >
-                  Catatan pesanan{' '}
-                  <span className="font-normal text-xs text-[#52665E]">(opsional)</span>
-                </label>
-                <input
-                  id="order-note-input"
-                  type="text"
-                  maxLength={120}
-                  value={orderNote}
-                  onChange={(e) => setOrderNote(e.target.value)}
-                  placeholder="Contoh: Ambil pas istirahat kelas Gedung A / titip tisu"
-                  className="w-full h-11 px-3.5 rounded-xl border border-[#D4DDD8] text-sm text-[#12211B] placeholder:text-[#7E9088] focus:outline-none focus:border-[#0F6B54]"
-                />
-              </div>
-            </section>
-
-            {error && (
-              <div
-                role="alert"
-                className="rounded-xl bg-[#FDF2F2] border border-[#F5C6C6] px-4 py-3 text-sm font-medium text-[#A61B1B] space-y-2.5"
-              >
-                <p>{error}</p>
-                {earliestSelectableSlot &&
-                  earliestSelectableSlot.id !== selectedSlotId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedSlotId(earliestSelectableSlot.id);
-                        setError(null);
-                      }}
-                      className="h-9 px-3.5 rounded-lg bg-[#A61B1B] hover:bg-[#8A1616] text-white text-xs font-semibold transition-colors"
-                    >
-                      Pilih slot tercepat ({earliestSelectableSlot.dateLabel},{' '}
-                      {earliestSelectableSlot.startTime})
-                    </button>
-                  )}
-              </div>
             )}
           </div>
 
-          {/* Right Column: Desktop Order Summary & Confirmation */}
-          <aside className="hidden lg:block lg:col-span-5 sticky top-24">
-            <div className="rounded-2xl bg-white border border-[#E2EAE5] p-6">
-              <h2 className="text-base font-bold text-[#12211B] pb-4 border-b border-[#EBF0ED]">
-                Ringkasan pesanan
-              </h2>
+          {/* Payment Summary Card */}
+          <div className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-4 shadow-xs">
+            <h2 className="text-base font-extrabold text-[#111F19]">Ringkasan Pembayaran</h2>
 
-              <div className="py-4 space-y-2.5 border-b border-[#EBF0ED]">
-                {detailedItems.map(({ entry, product, unitPrice }) => (
-                  <div
-                    key={entry.key}
-                    className="flex items-start justify-between gap-3 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <span className="text-[#12211B] font-medium">
-                        {entry.quantity} × {product.name}
-                      </span>
-                      {formatCustomizationSummary(entry) && (
-                        <p className="text-[11px] text-[#52665E]">
-                          {formatCustomizationSummary(entry)}
-                        </p>
-                      )}
-                    </div>
-                    <span className="font-semibold text-[#12211B] tabular-nums shrink-0">
-                      {formatRupiah(unitPrice * entry.quantity)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="py-4 space-y-2 border-b border-[#EBF0ED] text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-[#52665E]">Jadwal pickup</span>
-                  <span
-                    className={`font-semibold tabular-nums ${
-                      activeSlot && isSelectedSlotAvailable
-                        ? 'text-[#0F6B54]'
-                        : activeSlot
-                          ? 'text-[#A61B1B]'
-                          : 'text-[#52665E]'
-                    }`}
-                  >
-                    {activeSlot
-                      ? `${activeSlot.dateLabel}, ${activeSlot.startTime}${
-                          isSelectedSlotAvailable ? '' : ' (perlu diperbarui)'
-                        }`
-                      : 'Belum dipilih'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#52665E]">Pembayaran</span>
-                  <span className="font-semibold text-[#12211B]">
-                    {getPaymentMethodLabel(paymentMethod)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#52665E]">Subtotal</span>
-                  <span className="font-semibold text-[#12211B] tabular-nums">
-                    {formatRupiah(subtotal)}
-                  </span>
-                </div>
-                {discount > 0 && (
-                  <div className="flex items-center justify-between text-[#0F6B54]">
-                    <span>Promo ({appliedVoucherCode})</span>
-                    <span className="font-bold tabular-nums">
-                      -{formatRupiah(discount)}
-                    </span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between pt-2 border-t border-[#EBF0ED]">
-                  <span className="text-base font-bold text-[#12211B]">Total bayar</span>
-                  <span className="text-xl font-extrabold text-[#12211B] tabular-nums">
-                    {formatRupiah(finalTotal)}
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleConfirmClick}
-                className="mt-5 w-full h-12 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] active:scale-[0.99] text-white text-[15px] font-semibold transition-all focus-ring-green"
-              >
-                {paymentMethod === 'kasir'
-                  ? 'Konfirmasi pesanan'
-                  : `Lanjut bayar (${getPaymentMethodLabel(paymentMethod)})`}
-              </button>
-              <p className="mt-2.5 text-center text-xs text-[#52665E]">
-                Nomor order harian &amp; PIN 4-digit dibuat otomatis saat pesanan dikonfirmasi.
-              </p>
-            </div>
-          </aside>
-        </div>
-      )}
-
-      {/* Mobile Sticky Bottom Checkout Bar */}
-      {detailedItems.length > 0 && (
-        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2EAE5] px-4 py-3.5">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <span className="text-sm font-bold text-[#12211B]">Total bayar</span>
-              {discount > 0 && (
-                <span className="ml-2 text-xs font-semibold text-[#0F6B54]">
-                  (Hemat {formatRupiah(discount)})
+            <div className="space-y-2 text-sm">
+              <div className="flex justify-between text-[#52665E]">
+                <span>Subtotal ({detailedItems.reduce((s, d) => s + d.entry.quantity, 0)} item)</span>
+                <span className="font-semibold text-[#111F19] tabular-nums">
+                  {formatRupiah(subtotal)}
                 </span>
+              </div>
+              {discount > 0 && (
+                <div className="flex justify-between text-[#0E6A4C]">
+                  <span>Diskon ({appliedVoucher})</span>
+                  <span className="font-bold tabular-nums">-{formatRupiah(discount)}</span>
+                </div>
               )}
+              <div className="flex justify-between text-[#52665E]">
+                <span>Biaya Layanan</span>
+                <span className="font-bold text-[#0F6B54]">Gratis</span>
+              </div>
+              <div className="pt-3 border-t border-[#E6EFEA] flex items-baseline justify-between">
+                <span className="font-extrabold text-[#111F19]">Total Bayar</span>
+                <span className="text-xl font-extrabold text-[#0F6B54] tabular-nums">
+                  {formatRupiah(finalTotal)}
+                </span>
+              </div>
             </div>
-            <span className="text-lg font-extrabold text-[#12211B] tabular-nums">
-              {formatRupiah(finalTotal)}
-            </span>
+
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-xs font-semibold text-[#B91C1C]"
+              >
+                {formError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleCheckoutClick}
+              className="w-full h-12 px-5 rounded-2xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-extrabold flex items-center justify-between gap-2 transition-colors shadow-md shadow-[#0F6B54]/20"
+            >
+              <span>
+                {paymentMethod === 'kasir'
+                  ? 'Konfirmasi Pesanan'
+                  : `Bayar dengan ${getPaymentMethodLabel(paymentMethod, ewalletProvider)}`}
+              </span>
+              <span className="font-mono tabular-nums">{formatRupiah(finalTotal)}</span>
+            </button>
+
+            <p className="text-[11px] text-[#60756C] flex items-center justify-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#0F6B54]" aria-hidden="true" />
+              Pesanan langsung masuk antrean Barista secara real-time
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={handleConfirmClick}
-            className="w-full h-12 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] active:scale-[0.99] text-white text-[15px] font-semibold transition-all focus-ring-green"
-          >
-            {paymentMethod === 'kasir'
-              ? 'Konfirmasi pesanan'
-              : `Bayar dengan ${getPaymentMethodLabel(paymentMethod)}`}
-          </button>
-        </div>
-      )}
+        </aside>
+      </div>
 
-      {/* Simulated QRIS / E-Wallet Payment Modal */}
+      {/* Realistic QRIS / E-Wallet Payment Modal */}
       {paymentModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="payment-modal-title"
-          className="fixed inset-0 z-50 bg-[#0B1713]/55 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-md bg-white rounded-3xl border border-[#DCE6E0] p-6 shadow-2xl">
-            <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#EBF0ED]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payment-modal-title"
+            className="w-full max-w-md rounded-3xl bg-white shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-[#0B5643] text-white flex items-center justify-between">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-[#0F6B54]">
-                  {getPaymentMethodLabel(paymentMethod)}
+                <p className="text-[11px] font-semibold text-[#B8EED8] uppercase tracking-wider">
+                  Pembayaran Instan
                 </p>
-                <h2
-                  id="payment-modal-title"
-                  className="text-lg font-extrabold text-[#12211B]"
-                >
-                  Selesaikan Pembayaran
-                </h2>
+                <h3 id="payment-modal-title" className="text-lg font-extrabold">
+                  {getPaymentMethodLabel(paymentMethod, ewalletProvider)}
+                </h3>
               </div>
               <button
                 type="button"
-                aria-label="Tutup jendela pembayaran"
+                disabled={verifyingPayment}
                 onClick={() => setPaymentModalOpen(false)}
-                className="w-9 h-9 rounded-xl text-[#52665E] hover:bg-[#F1F6F3] flex items-center justify-center"
+                aria-label="Tutup modal pembayaran"
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
               >
-                <X className="w-5 h-5" aria-hidden="true" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="mt-5 flex flex-col items-center text-center">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FEF3C7] text-[#92400E] text-xs font-bold font-mono tabular-nums mb-4">
-                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                Berlaku {countdownLabel}
+            <div className="p-6 text-center space-y-4">
+              <div className="flex items-center justify-between px-4 py-2.5 rounded-2xl bg-[#F4F8F6] text-xs">
+                <span className="text-[#52665E] font-medium">Total Pembayaran</span>
+                <span className="text-base font-extrabold text-[#111F19] tabular-nums">
+                  {formatRupiah(finalTotal)}
+                </span>
               </div>
 
-              <QrCodeSvg
-                value={`QRIS-EDUCAFE-ITPLN-${finalTotal}-${selectedSlotId}-${serverTime.timeLabel}`}
-                size={172}
-                centerBadge={paymentMethod === 'qris' ? 'QRIS' : 'PAY'}
-              />
-
-              <p className="mt-4 text-xs text-[#52665E]">EduCafe ITPLN · Merchant ID 93600811</p>
-              <p className="mt-1 text-2xl font-extrabold text-[#12211B] tabular-nums">
-                {formatRupiah(finalTotal)}
-              </p>
-              {activeSlot && (
-                <p className="mt-1 text-xs text-[#52665E]">
-                  Jadwal ambil: <strong className="text-[#12211B]">{activeSlot.dateLabel}, {activeSlot.startTime}</strong>
+              <div className="flex flex-col items-center">
+                <QrCodeSvg
+                  value={`EDUCAFE-ITPLN|PAY|${paymentMethod}|${finalTotal}|${customerName}`}
+                  size={172}
+                  centerBadge={paymentMethod === 'qris' ? 'QRIS' : ewalletProvider}
+                />
+                <p className="mt-2.5 text-xs font-semibold text-[#52665E]">
+                  Scan kode di atas · Sisa waktu{' '}
+                  <span className="font-mono font-bold text-[#0F6B54] tabular-nums">
+                    {mm}:{ss}
+                  </span>
                 </p>
-              )}
+              </div>
 
-              <div className="mt-5 w-full rounded-xl bg-[#F2F8F5] border border-[#D4E6DC] px-3.5 py-2.5 text-xs text-[#346151]">
-                Mode prototipe: klik tombol di bawah untuk menyimulasikan verifikasi pembayaran sukses (otomatis mengecek ulang jam server &amp; stok).
+              <div className="rounded-xl bg-[#F8FBF9] border border-[#E2ECE6] px-3.5 py-2.5 text-[11px] text-[#4C6259] text-left">
+                <strong>Merchant:</strong> EduCafe ITPLN · Duri Kosambi
+                <br />
+                <strong>Pemesan:</strong> {customerName} ·{' '}
+                {pickupType === 'sekarang'
+                  ? `Ambil Sekarang (~${expressWait} mnt)`
+                  : `Jadwal ${selectedSlotTime} WIB`}
               </div>
 
               <button
                 type="button"
-                onClick={finalizeOrder}
-                className="mt-4 w-full h-12 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] active:scale-[0.99] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-all focus-ring-green"
+                disabled={verifyingPayment}
+                onClick={handleConfirmOnlinePayment}
+                className="w-full h-12 rounded-2xl bg-[#0F6B54] hover:bg-[#0B5643] disabled:bg-[#0F6B54]/80 text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors shadow-sm"
               >
-                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                <span>Simulasi Pembayaran Berhasil (Lunas)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentModalOpen(false)}
-                className="mt-2.5 w-full h-10 rounded-xl text-xs font-semibold text-[#52665E] hover:text-[#12211B]"
-              >
-                Batal &amp; ubah metode pembayaran
+                {verifyingPayment ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Memverifikasi pembayaran...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4.5 h-4.5" aria-hidden="true" />
+                    <span>Saya Sudah Bayar · Konfirmasi</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
