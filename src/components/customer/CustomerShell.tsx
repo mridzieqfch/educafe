@@ -1,8 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, ClipboardList, Coffee, PauseCircle, ShoppingBag } from 'lucide-react';
+import {
+  BellRing,
+  ClipboardList,
+  Coffee,
+  PauseCircle,
+  ShoppingBag,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
 import { calculateCartItemCount, estimateExpressWaitMinutes } from '../../domain/cafeLogic';
-import { RoleMenuButton } from '../RoleMenuButton';
 import { CustomerCartView } from './CustomerCartView';
 import { CustomerMenuView } from './CustomerMenuView';
 import { CustomerOrderStatusView } from './CustomerOrderStatusView';
@@ -10,7 +17,7 @@ import { CustomerOrderStatusView } from './CustomerOrderStatusView';
 type CustomerPage = 'menu' | 'cart' | 'status';
 
 export function CustomerShell() {
-  const { state, cart, myOrderIds, setActiveOrderId } = useCafe();
+  const { state, cart, myOrderIds, setActiveOrderId, soundEnabled, toggleSound } = useCafe();
   const [page, setPage] = useState<CustomerPage>('menu');
 
   const cartCount = calculateCartItemCount(cart);
@@ -38,7 +45,7 @@ export function CustomerShell() {
 
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-[#111F19]">
-      {/* Sticky Modern Cafe Top Header */}
+      {/* Sticky Public Customer Header — Strictly Customer-Only */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E3EBE6]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           {/* Brand + Live Queue Status */}
@@ -120,8 +127,22 @@ export function CustomerShell() {
             </button>
           </nav>
 
-          {/* Right: Mobile Quick Order Button + Role Switcher */}
+          {/* Right: Sound Notification Toggle + Cart / Orders Actions */}
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleSound}
+              title={soundEnabled ? 'Suara notifikasi aktif' : 'Suara notifikasi mati'}
+              aria-label={soundEnabled ? 'Matikan suara notifikasi' : 'Aktifkan suara notifikasi'}
+              className="w-9 h-9 rounded-xl bg-[#F3F7F5] hover:bg-[#E5EFEA] text-[#3E554C] flex items-center justify-center transition-colors focus-ring-green"
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-4 h-4 text-[#7D9189]" aria-hidden="true" />
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setPage('status')}
@@ -129,8 +150,9 @@ export function CustomerShell() {
               className="md:hidden relative h-9 px-2.5 rounded-xl bg-[#EEF5F1] text-[#0F6B54] text-xs font-bold inline-flex items-center gap-1.5"
             >
               <ClipboardList className="w-4 h-4" aria-hidden="true" />
+              <span>Pesanan</span>
               {activeMyOrders.length > 0 && (
-                <span className="tabular-nums">{activeMyOrders.length}</span>
+                <span className="tabular-nums">({activeMyOrders.length})</span>
               )}
               {readyOrder && (
                 <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#16A34A] ring-2 ring-white animate-pulse" />
@@ -141,13 +163,14 @@ export function CustomerShell() {
               type="button"
               onClick={() => setPage('cart')}
               aria-label="Buka keranjang"
-              className="hidden sm:inline-flex md:hidden relative h-9 px-3 rounded-xl bg-[#0F6B54] text-white text-xs font-bold items-center gap-1.5"
+              className="h-9 sm:h-10 px-3 sm:px-3.5 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors shadow-xs"
             >
               <ShoppingBag className="w-4 h-4" aria-hidden="true" />
-              <span className="tabular-nums">{cartCount}</span>
+              <span className="hidden sm:inline">Keranjang</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-white/20 text-[11px] font-extrabold tabular-nums">
+                {cartCount}
+              </span>
             </button>
-
-            <RoleMenuButton variant="pelanggan" />
           </div>
         </div>
       </header>

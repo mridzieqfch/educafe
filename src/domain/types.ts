@@ -1,4 +1,4 @@
-export type UserRole = 'pelanggan' | 'barista' | 'admin';
+export type StaffRole = 'barista' | 'admin';
 
 export type OrderStatus =
   | 'Diterima'

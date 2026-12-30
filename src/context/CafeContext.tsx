@@ -30,8 +30,8 @@ import type {
   OrderStatus,
   PaymentMethod,
   PickupType,
+  StaffRole,
   ToastMessage,
-  UserRole,
 } from '../domain/types';
 
 const STATE_STORAGE_KEY = 'educafe_itpln_state_v5';
@@ -39,8 +39,21 @@ const CART_STORAGE_KEY = 'educafe_itpln_cart_v5';
 const PROFILE_STORAGE_KEY = 'educafe_itpln_profile_v5';
 const MY_ORDERS_STORAGE_KEY = 'educafe_itpln_my_orders_v5';
 const SOUND_STORAGE_KEY = 'educafe_itpln_sound_v5';
-const ROLE_SESSION_KEY = 'educafe_itpln_tab_role_v5';
+const STAFF_SESSION_KEY = 'educafe_itpln_staff_session_v6';
 const BROADCAST_CHANNEL_NAME = 'educafe_itpln_live_v5';
+
+export const STAFF_PINS: Record<StaffRole, { pin: string; name: string; label: string }> = {
+  barista: {
+    pin: '1111',
+    name: 'Barista EduCafe',
+    label: 'Layar Antrean Barista (KDS)',
+  },
+  admin: {
+    pin: '2222',
+    name: 'Admin EduCafe',
+    label: 'Dashboard Operasional Admin',
+  },
+};
 
 export interface PlaceOrderInput {
   customerName: string;
@@ -73,8 +86,12 @@ export interface NewMenuItemInput {
 interface CafeContextValue {
   state: CafeState;
   now: Date;
-  role: UserRole;
-  switchRole: (nextRole: UserRole) => void;
+  staffRole: StaffRole | null;
+  loginStaffWithPin: (
+    pin: string,
+    requiredRole?: StaffRole
+  ) => { ok: boolean; role?: StaffRole; error?: string };
+  logoutStaff: () => void;
   customerProfile: CustomerProfile;
   updateCustomerProfile: (profile: CustomerProfile) => void;
   cart: CartItem[];
@@ -121,29 +138,20 @@ interface CafeContextValue {
 
 const CafeContext = createContext<CafeContextValue | null>(null);
 
-function isValidRole(value: string | null): value is UserRole {
-  return value === 'pelanggan' || value === 'barista' || value === 'admin';
+function isStaffPortalHash(hash: string): boolean {
+  const clean = hash.replace(/^#\/?/, '').toLowerCase().split('?')[0];
+  return clean === 'staff' || clean === 'barista' || clean === 'admin';
 }
 
-function getInitialRole(): UserRole {
-  if (typeof window === 'undefined') return 'pelanggan';
-  const params = new URLSearchParams(window.location.search);
-  const queryRole = params.get('role');
-  if (isValidRole(queryRole)) {
-    try {
-      window.sessionStorage.setItem(ROLE_SESSION_KEY, queryRole);
-    } catch {
-      // ignore
-    }
-    return queryRole;
-  }
+function loadStaffSession(): StaffRole | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const saved = window.sessionStorage.getItem(ROLE_SESSION_KEY);
-    if (isValidRole(saved)) return saved;
+    const saved = window.sessionStorage.getItem(STAFF_SESSION_KEY);
+    if (saved === 'barista' || saved === 'admin') return saved;
   } catch {
     // ignore
   }
-  return 'pelanggan';
+  return null;
 }
 
 function loadState(): CafeState {
@@ -236,7 +244,7 @@ function loadSoundPref(): boolean {
 export function CafeProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CafeState>(() => loadState());
   const [now, setNow] = useState<Date>(() => new Date());
-  const [role, setRole] = useState<UserRole>(() => getInitialRole());
+  const [staffRole, setStaffRole] = useState<StaffRole | null>(() => loadStaffSession());
   const [customerProfile, setCustomerProfile] = useState<CustomerProfile>(() => loadProfile());
   const [cart, setCart] = useState<CartItem[]>(() => loadCart(loadState().menuItems));
   const [myOrderIds, setMyOrderIds] = useState<string[]>(() => loadMyOrderIds());
@@ -250,8 +258,8 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  const roleRef = useRef(role);
-  roleRef.current = role;
+  const staffRoleRef = useRef(staffRole);
+  staffRoleRef.current = staffRole;
 
   const myOrderIdsRef = useRef(myOrderIds);
   myOrderIdsRef.current = myOrderIds;
@@ -266,16 +274,13 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const pushToast = useCallback(
-    (toast: Omit<ToastMessage, 'id'>) => {
-      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4200);
-    },
-    []
-  );
+  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
 
   // Real-time clock ticker (every 15 seconds)
   useEffect(() => {
@@ -352,10 +357,12 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
     (nextState: CafeState, meta?: { event?: string; orderCode?: string }) => {
       const prevOrders = stateRef.current.orders;
       const prevMap = new Map(prevOrders.map((o) => [o.id, o]));
+      const inStaffPortal =
+        typeof window !== 'undefined' && isStaffPortalHash(window.location.hash);
 
-      // Detect newly added order for Barista / Admin tab
+      // Detect newly added order for authenticated Barista / Admin tab
       const newOrders = nextState.orders.filter((o) => !prevMap.has(o.id));
-      if (newOrders.length > 0 && (roleRef.current === 'barista' || roleRef.current === 'admin')) {
+      if (newOrders.length > 0 && inStaffPortal && staffRoleRef.current !== null) {
         const latest = newOrders[0];
         if (soundRef.current) playCafeChime('new-order');
         pushToast({
@@ -365,23 +372,24 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
-      // Detect customer's own order turning "Siap diambil"
-      const myIds = new Set(myOrderIdsRef.current);
-      for (const order of nextState.orders) {
-        const prev = prevMap.get(order.id);
-        if (
-          prev &&
-          prev.status !== 'Siap diambil' &&
-          order.status === 'Siap diambil' &&
-          myIds.has(order.id) &&
-          roleRef.current === 'pelanggan'
-        ) {
-          if (soundRef.current) playCafeChime('ready');
-          pushToast({
-            title: `Pesanan ${order.code} Siap Diambil!`,
-            description: `Tunjukkan PIN ${order.pickupPin} di counter EduCafe ITPLN.`,
-            tone: 'success',
-          });
+      // Detect customer's own order turning "Siap diambil" on Customer tab
+      if (!inStaffPortal) {
+        const myIds = new Set(myOrderIdsRef.current);
+        for (const order of nextState.orders) {
+          const prev = prevMap.get(order.id);
+          if (
+            prev &&
+            prev.status !== 'Siap diambil' &&
+            order.status === 'Siap diambil' &&
+            myIds.has(order.id)
+          ) {
+            if (soundRef.current) playCafeChime('ready');
+            pushToast({
+              title: `Pesanan ${order.code} Siap Diambil!`,
+              description: `Tunjukkan PIN ${order.pickupPin} di counter EduCafe ITPLN.`,
+              tone: 'success',
+            });
+          }
         }
       }
 
@@ -434,21 +442,55 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [applyRemoteState]);
 
-  const switchRole = useCallback((nextRole: UserRole) => {
-    setRole(nextRole);
-    try {
-      window.sessionStorage.setItem(ROLE_SESSION_KEY, nextRole);
-      const url = new URL(window.location.href);
-      if (nextRole === 'pelanggan') {
-        url.searchParams.delete('role');
-      } else {
-        url.searchParams.set('role', nextRole);
+  const loginStaffWithPin = useCallback(
+    (
+      pin: string,
+      requiredRole?: StaffRole
+    ): { ok: boolean; role?: StaffRole; error?: string } => {
+      const cleaned = pin.trim();
+      let matchedRole: StaffRole | null = null;
+      if (cleaned === STAFF_PINS.barista.pin) matchedRole = 'barista';
+      if (cleaned === STAFF_PINS.admin.pin) matchedRole = 'admin';
+
+      if (!matchedRole) {
+        return { ok: false, error: 'PIN Staff tidak valid. Periksa kembali PIN Anda.' };
       }
-      window.history.replaceState({}, '', url.toString());
+
+      if (requiredRole && matchedRole !== requiredRole) {
+        return {
+          ok: false,
+          error: `Halaman ini khusus ${requiredRole === 'admin' ? 'Admin' : 'Barista'}. Masukkan PIN yang sesuai.`,
+        };
+      }
+
+      setStaffRole(matchedRole);
+      try {
+        window.sessionStorage.setItem(STAFF_SESSION_KEY, matchedRole);
+      } catch {
+        // ignore
+      }
+      pushToast({
+        title: `Masuk sebagai ${matchedRole === 'admin' ? 'Admin' : 'Barista'}`,
+        description: STAFF_PINS[matchedRole].label,
+        tone: 'success',
+      });
+      return { ok: true, role: matchedRole };
+    },
+    [pushToast]
+  );
+
+  const logoutStaff = useCallback(() => {
+    setStaffRole(null);
+    try {
+      window.sessionStorage.removeItem(STAFF_SESSION_KEY);
     } catch {
       // ignore
     }
-  }, []);
+    pushToast({
+      title: 'Berhasil keluar dari sesi Staff',
+      tone: 'info',
+    });
+  }, [pushToast]);
 
   const updateCustomerProfile = useCallback((profile: CustomerProfile) => {
     setCustomerProfile(profile);
@@ -829,8 +871,7 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
       }
 
       const isDrink =
-        input.hasDrinkOptions ??
-        ['Coffee', 'Non Coffee', 'Tea'].includes(input.category);
+        input.hasDrinkOptions ?? ['Coffee', 'Non Coffee', 'Tea'].includes(input.category);
 
       const newItem: MenuItem = {
         id: `menu-custom-${Date.now()}`,
@@ -910,8 +951,9 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
     () => ({
       state,
       now,
-      role,
-      switchRole,
+      staffRole,
+      loginStaffWithPin,
+      logoutStaff,
       customerProfile,
       updateCustomerProfile,
       cart,
@@ -943,8 +985,9 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
     [
       state,
       now,
-      role,
-      switchRole,
+      staffRole,
+      loginStaffWithPin,
+      logoutStaff,
       customerProfile,
       updateCustomerProfile,
       cart,

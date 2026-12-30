@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   Clock,
   Coffee,
-  MonitorPlay,
   RotateCcw,
   Sparkles,
   Star,
@@ -46,7 +45,6 @@ export function CustomerOrderStatusView({
     cancelMyOrder,
     reorderFromOrder,
     rateOrder,
-    switchRole,
   } = useCafe();
 
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -145,37 +143,23 @@ export function CustomerOrderStatusView({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Kembali ke menu"
-            className="w-10 h-10 rounded-xl bg-white border border-[#DCE6E0] hover:border-[#0F6B54] text-[#111F19] flex items-center justify-center transition-colors"
-          >
-            <ChevronLeft className="w-5 h-5" aria-hidden="true" />
-          </button>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#111F19]">
-              Status Pesanan
-            </h1>
-            <p className="text-xs sm:text-sm text-[#52665E]">
-              Pembaruan otomatis secara real-time dari layar Barista.
-            </p>
-          </div>
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Kembali ke menu"
+          className="w-10 h-10 rounded-xl bg-white border border-[#DCE6E0] hover:border-[#0F6B54] text-[#111F19] flex items-center justify-center transition-colors"
+        >
+          <ChevronLeft className="w-5 h-5" aria-hidden="true" />
+        </button>
+        <div>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#111F19]">
+            Status Pesanan
+          </h1>
+          <p className="text-xs sm:text-sm text-[#52665E]">
+            Pembaruan otomatis secara real-time dari counter EduCafe ITPLN.
+          </p>
         </div>
-
-        {/* Helpful Presentation Shortcut to Barista Screen */}
-        {!isCompleted && !isCancelled && (
-          <button
-            type="button"
-            onClick={() => switchRole('barista')}
-            className="h-9 px-3.5 rounded-xl bg-[#182227] hover:bg-[#233138] text-[#F4BE4F] text-xs font-bold inline-flex items-center gap-2 transition-colors"
-          >
-            <MonitorPlay className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Proses di Layar Barista</span>
-          </button>
-        )}
       </div>
 
       {/* Switch between multiple orders placed by this device */}

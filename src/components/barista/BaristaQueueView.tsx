@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Coffee,
+  LogOut,
   Play,
   RotateCcw,
   Sparkles,
@@ -18,10 +19,9 @@ import {
   getBaristaBatchSummary,
 } from '../../domain/cafeLogic';
 import type { Order } from '../../domain/types';
-import { RoleMenuButton } from '../RoleMenuButton';
 
 export function BaristaQueueView() {
-  const { state, now, soundEnabled, toggleSound, updateOrderStatus } = useCafe();
+  const { state, now, soundEnabled, toggleSound, updateOrderStatus, logoutStaff } = useCafe();
 
   const { masuk, diracik, siap } = useMemo(() => {
     const sortByCreated = (a: Order, b: Order) => a.createdAt - b.createdAt;
@@ -82,7 +82,14 @@ export function BaristaQueueView() {
               <span>{soundEnabled ? 'Bel Aktif' : 'Bel Mati'}</span>
             </button>
 
-            <RoleMenuButton variant="barista" />
+            <button
+              type="button"
+              onClick={logoutStaff}
+              className="h-10 px-3.5 rounded-xl bg-[#1A2429] hover:bg-[#2A1C1E] border border-[#2F3E46] hover:border-[#7F1D1D] text-[#E2E8F0] hover:text-[#FCA5A5] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              <span>Keluar</span>
+            </button>
           </div>
         </header>
 

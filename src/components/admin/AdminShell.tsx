@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { BarChart3, ClipboardList, Coffee, Power } from 'lucide-react';
+import { BarChart3, ClipboardList, Coffee, LogOut, Power, RotateCcw } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
-import { RoleMenuButton } from '../RoleMenuButton';
 import { AdminMenuView } from './AdminMenuView';
 import { AdminOrdersView } from './AdminOrdersView';
 import { AdminOverviewView } from './AdminOverviewView';
@@ -19,7 +18,7 @@ const NAV_ITEMS: Array<{
 ];
 
 export function AdminShell() {
-  const { state, toggleStoreOpen } = useCafe();
+  const { state, toggleStoreOpen, resetDemoData, logoutStaff } = useCafe();
   const [activeTab, setActiveTab] = useState<AdminTab>('ringkasan');
 
   const activeOrderCount = useMemo(
@@ -109,8 +108,23 @@ export function AdminShell() {
           </nav>
         </div>
 
-        <div className="pt-4 border-t border-[#EDF1F7]">
-          <RoleMenuButton variant="admin" menuDirection="top-left" />
+        <div className="pt-4 border-t border-[#EDF1F7] space-y-2">
+          <button
+            type="button"
+            onClick={resetDemoData}
+            className="w-full h-10 px-3 rounded-xl bg-[#F3F6FA] hover:bg-[#E7EEF8] text-[#33435B] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Reset Data Demo</span>
+          </button>
+          <button
+            type="button"
+            onClick={logoutStaff}
+            className="w-full h-10 px-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Keluar Sesi Admin</span>
+          </button>
         </div>
       </aside>
 
@@ -123,7 +137,26 @@ export function AdminShell() {
             </span>
             <span className="text-base font-extrabold">EduCafe Admin</span>
           </div>
-          <RoleMenuButton variant="admin" />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={resetDemoData}
+              title="Reset Data Demo"
+              aria-label="Reset Data Demo"
+              className="h-9 px-2.5 rounded-xl bg-[#F1F5F9] text-[#334155] text-xs font-bold inline-flex items-center gap-1"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Reset</span>
+            </button>
+            <button
+              type="button"
+              onClick={logoutStaff}
+              className="h-9 px-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Keluar</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto">
