@@ -5,7 +5,7 @@ import {
   calculateCartTotal,
   estimateExpressWaitMinutes,
   evaluateVoucher,
-  generateUpcomingPickupSlots,
+  normalizePickupTime,
   transitionOrderStatus,
   updateCartItemQuantity,
 } from './cafeLogic';
@@ -39,12 +39,25 @@ const vRes = evaluateVoucher('ITPLN10', 44000, state.vouchers);
 assert.equal(vRes.valid, true);
 assert.equal(vRes.discount, 4400);
 
-// 4. Dynamic upcoming slots always start >= 15 minutes ahead
-const slots = generateUpcomingPickupSlots(state.orders, new Date('2026-12-23T10:07:00+07:00'), 4);
-assert.equal(slots.length, 4);
-assert.equal(slots[0].timeLabel, '10.30');
+// 4. Manual pickup time normalization & required validation
+assert.equal(normalizePickupTime('12:15'), '12.15');
+assert.equal(normalizePickupTime('09.30'), '09.30');
+assert.equal(normalizePickupTime(''), null);
 
-// 5. Order creation deducts stock and computes express wait < 15m baseline
+const missingTimeRes = buildOrderFromCart({
+  cart: addRes.cart,
+  menuItems: state.menuItems,
+  orders: state.orders,
+  vouchers: state.vouchers,
+  dailySequence: state.dailyOrderSequence + 1,
+  customerName: 'Rizky Pratama',
+  pickupType: 'terjadwal',
+  paymentMethod: 'qris',
+  now: new Date('2026-12-23T10:07:00+07:00'),
+});
+assert.ok(missingTimeRes.error);
+
+// 5. Order creation uses customer's exact chosen pickup time and deducts stock
 const orderRes = buildOrderFromCart({
   cart: addRes.cart,
   menuItems: state.menuItems,
@@ -53,7 +66,8 @@ const orderRes = buildOrderFromCart({
   dailySequence: state.dailyOrderSequence + 1,
   customerName: 'Rizky Pratama',
   customerUnit: 'TI 2023',
-  pickupType: 'sekarang',
+  pickupType: 'terjadwal',
+  scheduledSlotTime: '12:30',
   paymentMethod: 'qris',
   voucherCode: 'ITPLN10',
   now: new Date('2026-12-23T10:07:00+07:00'),
@@ -61,6 +75,8 @@ const orderRes = buildOrderFromCart({
 assert.equal(orderRes.error, undefined);
 assert.ok(orderRes.order);
 assert.equal(orderRes.order.code, 'A-004');
+assert.equal(orderRes.order.pickupTime, '12.30');
+assert.equal(orderRes.order.pickupLabel, 'Ambil pukul 12.30 WIB');
 assert.equal(orderRes.order.paymentStatus, 'Lunas');
 assert.ok(orderRes.order.estimatedWaitMinutes < 15);
 const updatedCoffee = orderRes.updatedMenuItems!.find((m) => m.id === 'menu-edu-coffee')!;

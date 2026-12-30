@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CalendarClock,
-  Check,
   CheckCircle2,
   ChevronLeft,
+  Clock,
   CreditCard,
   Loader2,
   Minus,
@@ -16,21 +15,19 @@ import {
   User,
   Wallet,
   X,
-  Zap,
 } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
 import {
   calculateCartTotal,
-  estimateExpressWaitMinutes,
   evaluateVoucher,
   formatCustomizationSummary,
   formatRupiah,
-  generateUpcomingPickupSlots,
   getPaymentMethodLabel,
   getUnitPriceWithAddons,
   getVariantBasePrice,
+  normalizePickupTime,
 } from '../../domain/cafeLogic';
-import type { EwalletProvider, PaymentMethod, PickupType } from '../../domain/types';
+import type { EwalletProvider, PaymentMethod } from '../../domain/types';
 import { QrCodeSvg } from '../QrCodeSvg';
 
 interface CustomerCartViewProps {
@@ -39,6 +36,21 @@ interface CustomerCartViewProps {
 }
 
 const EWALLET_PROVIDERS: EwalletProvider[] = ['GoPay', 'OVO', 'DANA', 'ShopeePay'];
+
+const QUICK_PICKUP_TIMES = [
+  '08:30',
+  '09:00',
+  '10:00',
+  '11:00',
+  '12:00',
+  '12:30',
+  '13:00',
+  '14:00',
+  '15:00',
+  '16:00',
+  '16:30',
+  '17:00',
+];
 
 const QUICK_NAMES = [
   { name: 'Raka Pratama', unit: 'TI · 2023' },
@@ -49,7 +61,6 @@ const QUICK_NAMES = [
 export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewProps) {
   const {
     state,
-    now,
     customerProfile,
     cart,
     updateCartQty,
@@ -59,8 +70,8 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
 
   const [customerName, setCustomerName] = useState(customerProfile.name);
   const [customerUnit, setCustomerUnit] = useState(customerProfile.unitOrNim);
-  const [pickupType, setPickupType] = useState<PickupType>('sekarang');
-  const [selectedSlotTime, setSelectedSlotTime] = useState<string>('');
+  // Empty by default so pickup time is never auto-selected; strictly chosen by customer
+  const [selectedPickupTime, setSelectedPickupTime] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('qris');
   const [ewalletProvider, setEwalletProvider] = useState<EwalletProvider>('GoPay');
   const [voucherInput, setVoucherInput] = useState('');
@@ -69,22 +80,12 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
   const [orderNote, setOrderNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
+  const timeInputRef = useRef<HTMLInputElement>(null);
+
   // Realistic Payment Modal State
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(300);
-
-  const slots = useMemo(
-    () => generateUpcomingPickupSlots(state.orders, now, 6),
-    [state.orders, now]
-  );
-
-  useEffect(() => {
-    if (!selectedSlotTime && slots.length > 0) {
-      const firstOpen = slots.find((s) => !s.isFull) ?? slots[0];
-      setSelectedSlotTime(firstOpen.timeLabel);
-    }
-  }, [slots, selectedSlotTime]);
 
   useEffect(() => {
     if (!paymentModalOpen) return;
@@ -109,8 +110,7 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
   }, [cart, state.menuItems]);
 
   const subtotal = calculateCartTotal(cart, state.menuItems);
-  const expressWait = estimateExpressWaitMinutes(state.orders, cart, state.menuItems);
-  const savedMins = Math.max(0, state.manualBaselineMinutes - expressWait);
+  const formattedChosenTime = normalizePickupTime(selectedPickupTime);
 
   const voucherEval = useMemo(
     () => evaluateVoucher(appliedVoucher, subtotal, state.vouchers),
@@ -151,26 +151,30 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
       setFormError('Keranjang masih kosong.');
       return false;
     }
+    if (!formattedChosenTime) {
+      setFormError('Silakan pilih waktu pengambilan terlebih dahulu.');
+      timeInputRef.current?.focus();
+      return false;
+    }
     if (customerName.trim().length < 2) {
       setFormError('Silakan masukkan nama pemesan terlebih dahulu.');
       return false;
-    }
-    if (pickupType === 'terjadwal') {
-      const slot = slots.find((s) => s.timeLabel === selectedSlotTime);
-      if (!slot || slot.isFull) {
-        setFormError('Pilih jadwal pengambilan yang masih tersedia.');
-        return false;
-      }
     }
     return true;
   };
 
   const finalizeOrder = () => {
+    if (!formattedChosenTime) {
+      setFormError('Silakan pilih waktu pengambilan terlebih dahulu.');
+      setPaymentModalOpen(false);
+      setVerifyingPayment(false);
+      return;
+    }
+
     const res = placeOrder({
       customerName: customerName.trim(),
       customerUnit: customerUnit.trim(),
-      pickupType,
-      scheduledSlotTime: pickupType === 'terjadwal' ? selectedSlotTime : undefined,
+      pickupTime: formattedChosenTime,
       paymentMethod,
       ewalletProvider: paymentMethod === 'ewallet' ? ewalletProvider : undefined,
       voucherCode: voucherEval.valid ? appliedVoucher : undefined,
@@ -247,105 +251,87 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
             Checkout Pesanan
           </h1>
           <p className="text-xs sm:text-sm text-[#52665E]">
-            Langsung masuk layar Barista begitu pesanan dikonfirmasi.
+            Tentukan jam pengambilan sesuai jadwalmu agar tidak perlu antre di counter.
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Pickup, Customer Info, Items, Payment */}
+        {/* Left Column: Pickup Time, Customer Info, Items, Payment */}
         <div className="lg:col-span-7 space-y-5">
-          {/* 1. Waktu Pengambilan */}
+          {/* 1. Waktu Pengambilan — Strictly Customer Chosen */}
           <section className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-extrabold text-[#111F19]">1. Waktu Pengambilan</h2>
-              <span className="text-[11px] font-bold text-[#0F6B54] bg-[#E8F5EF] px-2.5 py-0.5 rounded-full">
-                Hemat ~{savedMins} mnt antrean
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-[#111F19] inline-flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
+                1. Pilih Waktu Pengambilan <span className="text-[#DC2626]">*</span>
+              </h2>
+              {formattedChosenTime ? (
+                <span className="text-xs font-bold text-[#0F6B54] bg-[#E8F5EF] px-3 py-1 rounded-full tabular-nums">
+                  Dipilih: {formattedChosenTime} WIB
+                </span>
+              ) : (
+                <span className="text-xs font-semibold text-[#B45309] bg-[#FEF3C7] px-2.5 py-0.5 rounded-full">
+                  Belum dipilih
+                </span>
+              )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setPickupType('sekarang')}
-                className={`p-4 rounded-2xl border text-left transition-all ${
-                  pickupType === 'sekarang'
-                    ? 'border-[#0F6B54] bg-[#EEF7F3] ring-1 ring-[#0F6B54]'
-                    : 'border-[#E2EAE5] bg-white hover:border-[#B6CFC2]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#111F19]">
-                    <Zap className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
-                    Ambil Sekarang
-                  </span>
-                  <span className="text-[11px] font-bold text-[#0F6B54]">Express</span>
-                </div>
-                <p className="mt-1 text-xs text-[#4F635B]">
-                  Langsung diracik barista · Estimasi siap <strong>~{expressWait} menit</strong>.
+            {/* Custom Time Picker Input */}
+            <div className="rounded-2xl bg-[#F7FAF8] border border-[#DCE6E0] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <label
+                  htmlFor="pickup-time-input"
+                  className="block text-xs font-bold text-[#111F19]"
+                >
+                  Atur Jam Pengambilan (WIB)
+                </label>
+                <p className="text-[11px] text-[#5A6E66] mt-0.5">
+                  Pilih jam bebas sesuai keinginanmu, atau klik pilihan cepat di bawah.
                 </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPickupType('terjadwal')}
-                className={`p-4 rounded-2xl border text-left transition-all ${
-                  pickupType === 'terjadwal'
-                    ? 'border-[#0F6B54] bg-[#EEF7F3] ring-1 ring-[#0F6B54]'
-                    : 'border-[#E2EAE5] bg-white hover:border-[#B6CFC2]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#111F19]">
-                    <CalendarClock className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
-                    Jadwalkan Ambil
-                  </span>
-                  <span className="text-[11px] font-semibold text-[#52665E]">Pre-Order</span>
-                </div>
-                <p className="mt-1 text-xs text-[#4F635B]">
-                  Pesan dari kelas, ambil pas jam istirahat tanpa antre.
-                </p>
-              </button>
-            </div>
-
-            {pickupType === 'terjadwal' && (
-              <div className="pt-1">
-                <p className="text-xs font-bold text-[#3C5149] mb-2">
-                  Pilih jam pengambilan (WIB):
-                </p>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                  {slots.map((slot) => {
-                    const active = selectedSlotTime === slot.timeLabel;
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        disabled={slot.isFull}
-                        onClick={() => setSelectedSlotTime(slot.timeLabel)}
-                        className={`py-2.5 px-2 rounded-xl border text-center transition-all ${
-                          active
-                            ? 'border-[#0F6B54] bg-[#0F6B54] text-white'
-                            : slot.isFull
-                              ? 'border-[#E7ECE9] bg-[#F5F7F6] text-[#9AA8A1]'
-                              : 'border-[#DCE6E0] bg-white text-[#111F19] hover:border-[#0F6B54]'
-                        }`}
-                      >
-                        <span className="block text-sm font-mono font-bold tabular-nums">
-                          {slot.timeLabel}
-                        </span>
-                        <span
-                          className={`block text-[10px] mt-0.5 ${
-                            active ? 'text-[#D1FAE5]' : 'text-[#60756C]'
-                          }`}
-                        >
-                          {slot.isFull ? 'Penuh' : `Sisa ${slot.remaining}`}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
-            )}
+              <input
+                ref={timeInputRef}
+                id="pickup-time-input"
+                type="time"
+                value={selectedPickupTime}
+                onChange={(e) => {
+                  setSelectedPickupTime(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+                className="h-11 px-3.5 rounded-xl border border-[#C6D8CE] bg-white text-sm font-bold text-[#111F19] tabular-nums focus:outline-none focus:border-[#0F6B54] shrink-0"
+              />
+            </div>
+
+            {/* Quick Select Time Grid */}
+            <div>
+              <p className="text-xs font-semibold text-[#52665E] mb-2">
+                Pilihan jam cepat (Operasional {state.storeStatus.openHoursLabel}):
+              </p>
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {QUICK_PICKUP_TIMES.map((timeVal) => {
+                  const display = timeVal.replace(':', '.');
+                  const active = selectedPickupTime === timeVal;
+                  return (
+                    <button
+                      key={timeVal}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPickupTime(timeVal);
+                        if (formError) setFormError(null);
+                      }}
+                      className={`h-10 rounded-xl border text-xs sm:text-sm font-bold tabular-nums transition-all ${
+                        active
+                          ? 'border-[#0F6B54] bg-[#0F6B54] text-white shadow-xs'
+                          : 'border-[#DCE6E0] bg-white text-[#111F19] hover:border-[#0F6B54] hover:bg-[#F3F9F6]'
+                      }`}
+                    >
+                      {display} WIB
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </section>
 
           {/* 2. Data Pemesan (Guest Checkout) */}
@@ -587,7 +573,7 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
                 value={voucherInput}
                 onChange={(e) => setVoucherInput(e.target.value.toUpperCase())}
                 placeholder="Masukkan kode promo"
-                className="flex-1 h-10 px-3 rounded-xl border border-[#DCE6E0] bg-[#FAFDFB] text-xs font-mono font-bold uppercase focus:outline-none focus:border-[#0F6B54] focus:bg-white"
+                className="flex-1 h-10 px-3 rounded-xl border border-[#DCE6E0] bg-[#FAFDFB] text-xs font-bold uppercase tracking-wide focus:outline-none focus:border-[#0F6B54] focus:bg-white"
               />
               {appliedVoucher ? (
                 <button
@@ -637,7 +623,7 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
                           : 'border-[#DCE6E0] bg-[#FAFDFB] hover:border-[#0F6B54] text-[#2F443C]'
                       }`}
                     >
-                      <span className="font-mono font-extrabold">{v.code}</span>
+                      <span className="font-extrabold">{v.code}</span>
                       <span className="ml-1.5 text-[#5A6E66]">{v.title}</span>
                     </button>
                   );
@@ -651,6 +637,12 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
             <h2 className="text-base font-extrabold text-[#111F19]">Ringkasan Pembayaran</h2>
 
             <div className="space-y-2 text-sm">
+              <div className="flex justify-between text-[#52665E]">
+                <span>Waktu Pengambilan</span>
+                <span className="font-bold text-[#111F19] tabular-nums">
+                  {formattedChosenTime ? `${formattedChosenTime} WIB` : 'Belum dipilih'}
+                </span>
+              </div>
               <div className="flex justify-between text-[#52665E]">
                 <span>Subtotal ({detailedItems.reduce((s, d) => s + d.entry.quantity, 0)} item)</span>
                 <span className="font-semibold text-[#111F19] tabular-nums">
@@ -694,12 +686,12 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
                   ? 'Konfirmasi Pesanan'
                   : `Bayar dengan ${getPaymentMethodLabel(paymentMethod, ewalletProvider)}`}
               </span>
-              <span className="font-mono tabular-nums">{formatRupiah(finalTotal)}</span>
+              <span className="tabular-nums">{formatRupiah(finalTotal)}</span>
             </button>
 
             <p className="text-[11px] text-[#60756C] flex items-center justify-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#0F6B54]" aria-hidden="true" />
-              Pesanan langsung masuk antrean Barista secara real-time
+              Pesanan disiapkan sesuai jam pengambilan yang kamu pilih
             </p>
           </div>
         </aside>
@@ -750,7 +742,7 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
                 />
                 <p className="mt-2.5 text-xs font-semibold text-[#52665E]">
                   Scan kode di atas · Sisa waktu{' '}
-                  <span className="font-mono font-bold text-[#0F6B54] tabular-nums">
+                  <span className="font-bold text-[#0F6B54] tabular-nums">
                     {mm}:{ss}
                   </span>
                 </p>
@@ -759,10 +751,8 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
               <div className="rounded-xl bg-[#F8FBF9] border border-[#E2ECE6] px-3.5 py-2.5 text-[11px] text-[#4C6259] text-left">
                 <strong>Merchant:</strong> EduCafe ITPLN · Duri Kosambi
                 <br />
-                <strong>Pemesan:</strong> {customerName} ·{' '}
-                {pickupType === 'sekarang'
-                  ? `Ambil Sekarang (~${expressWait} mnt)`
-                  : `Jadwal ${selectedSlotTime} WIB`}
+                <strong>Pemesan:</strong> {customerName} · Ambil pukul{' '}
+                <strong>{formattedChosenTime} WIB</strong>
               </div>
 
               <button

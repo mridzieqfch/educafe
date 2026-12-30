@@ -166,7 +166,7 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
                 <span className="block text-[11px] font-bold uppercase tracking-wider text-[#0F6B54]">
                   Pesanan Aktif
                 </span>
-                <span className="mt-0.5 block text-lg font-extrabold font-mono tabular-nums">
+                <span className="mt-0.5 block text-lg font-extrabold tabular-nums">
                   {activeMyOrder.code}
                 </span>
                 <span className="mt-0.5 inline-flex items-center gap-1 text-xs font-bold text-[#0F6B54]">
@@ -196,7 +196,7 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
               className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-[#DCE7E1] shadow-2xs text-xs"
             >
               <Tag className="w-3.5 h-3.5 text-[#0F6B54] shrink-0" aria-hidden="true" />
-              <span className="font-mono font-extrabold text-[#0F6B54]">{v.code}</span>
+              <span className="font-extrabold text-[#0F6B54]">{v.code}</span>
               <span className="text-[#4B6057]">{v.title}</span>
             </div>
           ))}

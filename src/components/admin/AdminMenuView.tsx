@@ -78,7 +78,7 @@ export function AdminMenuView() {
               className="rounded-2xl border border-[#DFE6F0] p-3.5 flex items-center justify-between gap-3"
             >
               <div className="min-w-0">
-                <span className="font-mono text-xs font-extrabold text-[#1D4ED8]">{v.code}</span>
+                <span className="text-xs font-extrabold text-[#1D4ED8]">{v.code}</span>
                 <p className="text-xs font-bold text-[#141E30] truncate">{v.title}</p>
                 <p className="text-[11px] text-[#64748B] truncate">{v.description}</p>
               </div>

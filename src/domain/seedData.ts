@@ -632,9 +632,9 @@ export function createSeedOrders(now: Date = new Date()): Order[] {
       source: 'online',
       customerName: 'Nadia Putri',
       customerUnit: 'Teknik Elektro · 2022',
-      pickupType: 'sekarang',
-      pickupLabel: 'Ambil Sekarang (~5 mnt)',
-      pickupTime: formatMinutesAsTime(nowMins + 4),
+      pickupType: 'terjadwal',
+      pickupLabel: `Ambil pukul ${formatMinutesAsTime(nowMins + 15)} WIB`,
+      pickupTime: formatMinutesAsTime(nowMins + 15),
       estimatedWaitMinutes: 5,
       items: [
         {
@@ -685,8 +685,8 @@ export function createSeedOrders(now: Date = new Date()): Order[] {
       source: 'online',
       customerName: 'Budi Santoso',
       customerUnit: 'Dosen Teknik Mesin',
-      pickupType: 'sekarang',
-      pickupLabel: 'Ambil Sekarang (~4 mnt)',
+      pickupType: 'terjadwal',
+      pickupLabel: `Ambil pukul ${formatMinutesAsTime(nowMins)} WIB`,
       pickupTime: formatMinutesAsTime(nowMins),
       estimatedWaitMinutes: 4,
       items: [
@@ -730,8 +730,8 @@ export function createSeedOrders(now: Date = new Date()): Order[] {
       source: 'online',
       customerName: 'Ayu Lestari',
       customerUnit: 'Sistem Informasi · 2023',
-      pickupType: 'sekarang',
-      pickupLabel: 'Ambil Sekarang (~4 mnt)',
+      pickupType: 'terjadwal',
+      pickupLabel: `Ambil pukul ${formatMinutesAsTime(nowMins - 12)} WIB`,
       pickupTime: formatMinutesAsTime(nowMins - 12),
       estimatedWaitMinutes: 4,
       items: [

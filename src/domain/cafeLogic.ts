@@ -34,6 +34,23 @@ export function formatMinutesAsTime(totalMinutes: number): string {
   return `${hh}.${mm}`;
 }
 
+/**
+ * Normalizes user-chosen time strings like "12:15" or "12.15" into "12.15".
+ * Returns null if empty or invalid.
+ */
+export function normalizePickupTime(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(\d{1,2})[:.](\d{2})$/);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return `${String(hh).padStart(2, '0')}.${String(mm).padStart(2, '0')}`;
+}
+
 export function formatOrderCode(sequence: number): string {
   return `A-${String(sequence).padStart(3, '0')}`;
 }
@@ -459,15 +476,15 @@ export function buildOrderFromCart(params: {
   const total = Math.max(0, subtotal - discount);
 
   const estimatedWaitMinutes = estimateExpressWaitMinutes(orders, cart, menuItems);
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const expressPickupTime = formatMinutesAsTime(nowMinutes + estimatedWaitMinutes);
+  const normalizedChosenTime = normalizePickupTime(scheduledSlotTime);
 
-  const pickupTime =
-    pickupType === 'terjadwal' && scheduledSlotTime ? scheduledSlotTime : expressPickupTime;
+  if (source === 'online' && !normalizedChosenTime) {
+    return { error: 'Silakan pilih waktu pengambilan terlebih dahulu.' };
+  }
+
+  const pickupTime = normalizedChosenTime ?? formatTimeFromDate(now);
   const pickupLabel =
-    pickupType === 'terjadwal' && scheduledSlotTime
-      ? `Jadwal ${scheduledSlotTime} WIB`
-      : `Ambil Sekarang (~${estimatedWaitMinutes} mnt)`;
+    source === 'kasir' ? 'Langsung di Kasir' : `Ambil pukul ${pickupTime} WIB`;
 
   const code = formatOrderCode(dailySequence);
   const id = `order-${now.getTime()}-${dailySequence}`;

@@ -143,7 +143,7 @@ export function AdminOverviewView({ onGoToOrders }: AdminOverviewViewProps) {
               <span className="font-bold text-[#334155]">
                 Sebelum Web (Antre Manual di Kasir — Observasi)
               </span>
-              <span className="font-mono font-extrabold text-[#DC2626] tabular-nums">
+              <span className="font-extrabold text-[#DC2626] tabular-nums">
                 {metrics.baseline}.0 menit
               </span>
             </div>
@@ -159,7 +159,7 @@ export function AdminOverviewView({ onGoToOrders }: AdminOverviewViewProps) {
                 <Zap className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
                 Sesudah Web (Pre-Order &amp; Cashless QRIS — Real-Time)
               </span>
-              <span className="font-mono font-extrabold text-[#0F6B54] tabular-nums">
+              <span className="font-extrabold text-[#0F6B54] tabular-nums">
                 {metrics.avgWebWait} menit
               </span>
             </div>
@@ -193,7 +193,7 @@ export function AdminOverviewView({ onGoToOrders }: AdminOverviewViewProps) {
               <div key={order.id} className="py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-extrabold text-[#1D4ED8] bg-[#EBF2FE] px-2 py-0.5 rounded-md">
+                    <span className="text-xs font-extrabold text-[#1D4ED8] bg-[#EBF2FE] px-2 py-0.5 rounded-md tabular-nums">
                       {order.code}
                     </span>
                     <span className="text-sm font-bold text-[#141E30] truncate">

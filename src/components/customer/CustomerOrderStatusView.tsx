@@ -181,7 +181,7 @@ export function CustomerOrderStatusView({
                     : 'border-[#DCE6E0] bg-white text-[#2E423A] hover:border-[#0F6B54]'
                 }`}
               >
-                <span className="font-mono">{ord.code}</span>
+                <span className="tabular-nums">{ord.code}</span>
                 <span className={active ? 'text-[#C7F3E0]' : 'text-[#60756C]'}>· {ord.status}</span>
               </button>
             );
@@ -333,7 +333,7 @@ export function CustomerOrderStatusView({
               <div className="space-y-2">
                 {currentOrder.history.map((h, i) => (
                   <div key={`${h.status}-${i}`} className="flex items-start gap-2.5 text-xs">
-                    <span className="font-mono font-bold text-[#0F6B54] tabular-nums shrink-0 mt-0.5">
+                    <span className="font-bold text-[#0F6B54] tabular-nums shrink-0 mt-0.5">
                       {h.time}
                     </span>
                     <div className="text-[#2D4038]">
@@ -420,7 +420,7 @@ export function CustomerOrderStatusView({
               <p className="text-xs font-bold uppercase tracking-wider text-[#5A6E66]">
                 Nomor Antrean Pickup
               </p>
-              <p className="mt-1 text-4xl font-black font-mono tracking-tight text-[#0F6B54] tabular-nums">
+              <p className="mt-1 text-4xl font-extrabold tracking-tight text-[#0F6B54] tabular-nums">
                 {currentOrder.code}
               </p>
               <p className="mt-1 text-sm font-bold text-[#111F19]">
@@ -449,13 +449,13 @@ export function CustomerOrderStatusView({
                     <span className="block text-[11px] font-semibold text-[#5A6E66]">
                       PIN Pengambilan
                     </span>
-                    <span className="font-mono text-lg font-extrabold tracking-widest text-[#111F19]">
+                    <span className="text-lg font-extrabold tracking-widest text-[#111F19] tabular-nums">
                       {currentOrder.pickupPin}
                     </span>
                   </div>
                   <div className="text-right">
                     <span className="block text-[11px] font-semibold text-[#5A6E66]">
-                      Target Ambil
+                      Waktu Ambil
                     </span>
                     <span className="inline-flex items-center gap-1 text-sm font-extrabold text-[#0F6B54] tabular-nums">
                       <Clock className="w-3.5 h-3.5" aria-hidden="true" />

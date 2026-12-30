@@ -148,7 +148,7 @@ export function AdminOrdersView() {
             >
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-extrabold bg-[#EBF2FE] text-[#1D4ED8] px-2 py-0.5 rounded-md">
+                  <span className="text-xs font-extrabold bg-[#EBF2FE] text-[#1D4ED8] px-2 py-0.5 rounded-md tabular-nums">
                     {order.code}
                   </span>
                   <span className="text-sm font-extrabold text-[#141E30]">

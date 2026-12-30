@@ -326,7 +326,7 @@ export function MenuCustomizeModal({
             className="flex-1 h-11 px-4 rounded-xl bg-[#0F6B54] hover:bg-[#0B5643] text-white text-sm font-bold flex items-center justify-between gap-2 transition-colors shadow-sm"
           >
             <span>Tambah Keranjang</span>
-            <span className="font-mono tabular-nums">{formatRupiah(totalPrice)}</span>
+            <span className="tabular-nums">{formatRupiah(totalPrice)}</span>
           </button>
         </div>
       </form>

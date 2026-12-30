@@ -153,7 +153,7 @@ export function StaffLoginScreen({ requiredRole }: StaffLoginScreenProps) {
                 className={`h-13 rounded-2xl text-lg font-bold flex items-center justify-center transition-colors ${
                   isAction
                     ? 'bg-[#19242B] hover:bg-[#23323B] text-[#94A3B8] text-sm'
-                    : 'bg-[#1B272E] hover:bg-[#253640] active:bg-[#0F6B54] text-white font-mono'
+                    : 'bg-[#1B272E] hover:bg-[#253640] active:bg-[#0F6B54] text-white tabular-nums'
                 }`}
               >
                 {key === 'DEL' ? <Delete className="w-5 h-5" aria-hidden="true" /> : key}
@@ -168,7 +168,7 @@ export function StaffLoginScreen({ requiredRole }: StaffLoginScreenProps) {
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Akses terpisah dari halaman pelanggan</span>
           </p>
-          <p className="text-[11px] text-[#64748B] font-mono">
+          <p className="text-[11px] text-[#64748B] tabular-nums">
             PIN Demo · Barista: {STAFF_PINS.barista.pin} · Admin: {STAFF_PINS.admin.pin}
           </p>
         </div>

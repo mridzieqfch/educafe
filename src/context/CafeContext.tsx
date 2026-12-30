@@ -58,8 +58,7 @@ export const STAFF_PINS: Record<StaffRole, { pin: string; name: string; label: s
 export interface PlaceOrderInput {
   customerName: string;
   customerUnit?: string;
-  pickupType: PickupType;
-  scheduledSlotTime?: string;
+  pickupTime: string;
   paymentMethod: PaymentMethod;
   ewalletProvider?: EwalletProvider;
   voucherCode?: string;
@@ -569,8 +568,8 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
         dailySequence: nextSequence,
         customerName: input.customerName,
         customerUnit: input.customerUnit,
-        pickupType: input.pickupType,
-        scheduledSlotTime: input.scheduledSlotTime,
+        pickupType: 'terjadwal',
+        scheduledSlotTime: input.pickupTime,
         paymentMethod: input.paymentMethod,
         ewalletProvider: input.ewalletProvider,
         voucherCode: input.voucherCode,

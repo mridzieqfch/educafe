@@ -58,7 +58,7 @@ export function CustomerShell() {
               <Coffee className="w-4.5 h-4.5" aria-hidden="true" />
             </span>
             <div className="leading-tight">
-              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-[#111F19]">
+              <span className="block text-[15px] sm:text-lg font-extrabold tracking-tight text-[#111F19] whitespace-nowrap">
                 EduCafe ITPLN
               </span>
               <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0F6B54]">
@@ -196,7 +196,7 @@ export function CustomerShell() {
               <div className="min-w-0">
                 <p className="text-sm font-bold leading-snug">
                   Pesanan{' '}
-                  <span className="font-mono px-1.5 py-0.5 rounded bg-white text-[#0B5643]">
+                  <span className="px-1.5 py-0.5 rounded bg-white text-[#0B5643] font-extrabold tabular-nums">
                     {readyOrder.code}
                   </span>{' '}
                   sudah siap diambil!

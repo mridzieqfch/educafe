@@ -60,7 +60,7 @@ export function BaristaQueueView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="h-10 px-3.5 rounded-xl bg-[#161F25] border border-[#28363F] text-sm font-mono font-bold text-[#74D7B0] inline-flex items-center gap-2 tabular-nums">
+            <div className="h-10 px-3.5 rounded-xl bg-[#161F25] border border-[#28363F] text-sm font-bold text-[#74D7B0] inline-flex items-center gap-2 tabular-nums">
               <Clock className="w-4 h-4" aria-hidden="true" />
               <span>{formatTimeFromDate(now)} WIB</span>
             </div>
@@ -277,7 +277,7 @@ function OrderTicketCard({
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
-            <span className={`px-2 py-0.5 rounded-lg font-mono text-base font-black ${codeClass}`}>
+            <span className={`px-2 py-0.5 rounded-lg text-base font-extrabold tabular-nums ${codeClass}`}>
               {order.code}
             </span>
             <span className="text-xs font-semibold text-[#94A3B8]">{order.pickupTime} WIB</span>
@@ -302,7 +302,7 @@ function OrderTicketCard({
             {order.paymentStatus}
           </span>
           {showPin && (
-            <p className="mt-1 text-xs font-mono font-extrabold text-[#F4BE4F]">
+            <p className="mt-1 text-xs font-extrabold text-[#F4BE4F] tabular-nums">
               PIN {order.pickupPin}
             </p>
           )}
@@ -316,7 +316,7 @@ function OrderTicketCard({
           return (
             <li key={item.lineKey} className="text-sm">
               <div className="flex items-baseline gap-2">
-                <span className="font-mono font-extrabold text-[#74D7B0] tabular-nums">
+                <span className="font-extrabold text-[#74D7B0] tabular-nums">
                   {item.quantity}x
                 </span>
                 <span className="font-bold text-white">{item.name}</span>
