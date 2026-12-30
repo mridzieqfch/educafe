@@ -114,7 +114,7 @@ export function CustomerOrderStatusView({
           bg: 'from-[#1D4E42] to-[#0F6B54]',
           badge: 'SEDANG DIRACIK BARISTA',
           title: 'Barista sedang menyiapkan pesananmu',
-          subtitle: `Sebentar lagi selesai! Kamu akan mendapat notifikasi begitu siap diambil.`,
+          subtitle: `Pesanan disiapkan untuk slot pengambilan pukul ${currentOrder.pickupTime} WIB.`,
         }
       : isCompleted
         ? {
@@ -133,11 +133,11 @@ export function CustomerOrderStatusView({
           : {
               bg: 'from-[#0F513F] to-[#136F58]',
               badge: 'PESANAN DITERIMA',
-              title: 'Pesanan masuk ke antrean Barista',
+              title: `Jadwal ambil pukul ${currentOrder.pickupTime} WIB`,
               subtitle:
                 queueAhead > 0
-                  ? `Ada ${queueAhead} pesanan di depanmu · Estimasi siap ~${currentOrder.estimatedWaitMinutes} menit.`
-                  : `Kamu di antrean terdepan · Estimasi siap ~${currentOrder.estimatedWaitMinutes} menit.`,
+                  ? `Ada ${queueAhead} pesanan di depanmu · Kuota slotmu sudah diamankan.`
+                  : 'Pesanan sudah masuk ke antrean Barista dan kuota slotmu sudah diamankan.',
             };
 
   return (
@@ -258,11 +258,11 @@ export function CustomerOrderStatusView({
                 </span>
                 <div>
                   <p className="text-xs sm:text-sm font-extrabold text-[#0B4D3C]">
-                    Lebih cepat ~{savedMins} menit dari antrean manual
+                    Datang pukul {currentOrder.pickupTime} WIB — langsung ambil tanpa antre kasir
                   </p>
                   <p className="text-[11px] sm:text-xs text-[#376354]">
-                    Estimasi web ~{currentOrder.estimatedWaitMinutes} menit vs observasi antre manual{' '}
-                    {state.manualBaselineMinutes} menit.
+                    Tanpa menunggu antrean fisik {state.manualBaselineMinutes} menit di lokasi ·
+                    Kuota terjaga maks. 10 pesanan per 15 menit.
                   </p>
                 </div>
               </div>

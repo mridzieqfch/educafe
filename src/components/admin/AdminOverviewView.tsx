@@ -9,14 +9,24 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
-import { formatRupiah, summarizeOrderItems } from '../../domain/cafeLogic';
+import {
+  formatRupiah,
+  generateUpcomingPickupSlots,
+  SLOT_CAPACITY,
+  summarizeOrderItems,
+} from '../../domain/cafeLogic';
 
 interface AdminOverviewViewProps {
   onGoToOrders: () => void;
 }
 
 export function AdminOverviewView({ onGoToOrders }: AdminOverviewViewProps) {
-  const { state } = useCafe();
+  const { state, now } = useCafe();
+
+  const liveSlots = useMemo(
+    () => generateUpcomingPickupSlots(state.orders, now, 6, state.slotBaselineLoads),
+    [state.orders, now, state.slotBaselineLoads]
+  );
 
   const metrics = useMemo(() => {
     const validOrders = state.orders.filter((o) => o.status !== 'Dibatalkan');
@@ -118,6 +128,74 @@ export function AdminOverviewView({ onGoToOrders }: AdminOverviewViewProps) {
           </p>
         </div>
       </div>
+
+      {/* Live 15-Minute Slot Quota Monitor (Max 10 / Slot) */}
+      <section className="rounded-3xl bg-white border border-[#DFE6F0] p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold text-[#141E30]">
+              Monitor Kuota Slot 15 Menit (Maks. {SLOT_CAPACITY} Antrean / Slot)
+            </h2>
+            <p className="text-xs text-[#5B6B82] mt-0.5">
+              Slot yang mencapai {SLOT_CAPACITY}/{SLOT_CAPACITY} otomatis dikunci dan dialihkan ke 15 menit berikutnya.
+            </p>
+          </div>
+          <span className="text-xs font-bold text-[#0F6B54] bg-[#E9F7F1] px-3 py-1 rounded-full self-start sm:self-auto">
+            Lead time min. 15 menit
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {liveSlots.map((slot) => {
+            const pct = Math.min(100, Math.round((slot.used / slot.capacity) * 100));
+            const almostFull = !slot.isFull && slot.used >= 8;
+            return (
+              <div
+                key={slot.id}
+                className={`rounded-2xl border p-3.5 ${
+                  slot.isFull
+                    ? 'border-[#FECACA] bg-[#FEF2F2]'
+                    : almostFull
+                      ? 'border-[#FDE68A] bg-[#FFFBEB]'
+                      : 'border-[#DFE6F0] bg-[#F8FAFC]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-extrabold text-[#141E30] tabular-nums">
+                    {slot.timeLabel}
+                  </span>
+                  <span
+                    className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                      slot.isFull
+                        ? 'bg-[#DC2626] text-white'
+                        : almostFull
+                          ? 'bg-[#F59E0B] text-white'
+                          : 'bg-[#E2F5EC] text-[#0E6A4C]'
+                    }`}
+                  >
+                    {slot.isFull ? 'Penuh' : `Sisa ${slot.remaining}`}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs font-bold text-[#475569] tabular-nums">
+                  {slot.used} / {slot.capacity} antrean
+                </p>
+                <div className="mt-1.5 h-1.5 rounded-full bg-black/10 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${
+                      slot.isFull
+                        ? 'bg-[#DC2626]'
+                        : almostFull
+                          ? 'bg-[#F59E0B]'
+                          : 'bg-[#0F6B54]'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Before vs After FlexSim Efficiency Comparison Card */}
       <section className="rounded-3xl bg-white border border-[#DFE6F0] p-6 space-y-5">

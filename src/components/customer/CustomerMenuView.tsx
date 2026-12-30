@@ -17,12 +17,14 @@ import { useCafe } from '../../context/CafeContext';
 import {
   calculateCartItemCount,
   calculateCartTotal,
-  estimateExpressWaitMinutes,
   formatCustomizationSummary,
   formatRupiah,
+  generateUpcomingPickupSlots,
   getTotalQtyInCartForProduct,
   getUnitPriceWithAddons,
   getVariantBasePrice,
+  MIN_PICKUP_LEAD_MINUTES,
+  SLOT_CAPACITY,
 } from '../../domain/cafeLogic';
 import { getCategoryVisual } from '../../domain/categoryVisuals';
 import type { MenuItem } from '../../domain/types';
@@ -34,7 +36,7 @@ interface CustomerMenuViewProps {
 }
 
 export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewProps) {
-  const { state, cart, myOrderIds, addToCart, updateCartQty } = useCafe();
+  const { state, now, cart, myOrderIds, addToCart, updateCartQty } = useCafe();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [onlyAvailable, setOnlyAvailable] = useState(false);
@@ -66,8 +68,10 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
 
   const cartCount = calculateCartItemCount(cart);
   const cartSubtotal = calculateCartTotal(cart, state.menuItems);
-  const liveWaitMinutes = estimateExpressWaitMinutes(state.orders, cart, state.menuItems);
-  const savedMinutes = Math.max(0, state.manualBaselineMinutes - liveWaitMinutes);
+  const nextAvailableSlot = useMemo(() => {
+    const slots = generateUpcomingPickupSlots(state.orders, now, 8, state.slotBaselineLoads);
+    return slots.find((s) => !s.isFull) ?? slots[0] ?? null;
+  }, [state.orders, now, state.slotBaselineLoads]);
 
   const myOrderIdSet = useMemo(() => new Set(myOrderIds), [myOrderIds]);
   const activeMyOrder = useMemo(
@@ -141,19 +145,23 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
             </p>
           </div>
 
-          {/* Live Wait-Time Efficiency Pill */}
+          {/* Live Next Pickup Slot & Quota Pill */}
           <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-2.5 shrink-0">
-            <div className="rounded-2xl bg-black/20 backdrop-blur-xs border border-white/15 px-4 py-3 min-w-[145px]">
+            <div className="rounded-2xl bg-black/20 backdrop-blur-xs border border-white/15 px-4 py-3 min-w-[165px]">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#B6EBD7]">
                 <Timer className="w-3.5 h-3.5" aria-hidden="true" />
-                Estimasi Siap
+                Slot Tercepat
               </span>
               <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-extrabold tabular-nums">~{liveWaitMinutes}</span>
-                <span className="text-xs font-semibold text-[#D1FAE5]">menit</span>
+                <span className="text-2xl font-extrabold tabular-nums">
+                  {nextAvailableSlot ? nextAvailableSlot.timeLabel : '—'}
+                </span>
+                <span className="text-xs font-semibold text-[#D1FAE5]">WIB</span>
               </div>
-              <p className="text-[11px] text-[#A7F3D0] mt-0.5">
-                Hemat ~{savedMinutes} mnt vs antre manual
+              <p className="text-[11px] text-[#A7F3D0] mt-0.5 tabular-nums">
+                {nextAvailableSlot
+                  ? `Sisa ${nextAvailableSlot.remaining}/${SLOT_CAPACITY} · min. ${MIN_PICKUP_LEAD_MINUTES} mnt`
+                  : `Kuota ${SLOT_CAPACITY} order / 15 mnt`}
               </p>
             </div>
 

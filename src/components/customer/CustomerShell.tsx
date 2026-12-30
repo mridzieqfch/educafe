@@ -9,7 +9,10 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useCafe } from '../../context/CafeContext';
-import { calculateCartItemCount, estimateExpressWaitMinutes } from '../../domain/cafeLogic';
+import {
+  calculateCartItemCount,
+  generateUpcomingPickupSlots,
+} from '../../domain/cafeLogic';
 import { CustomerCartView } from './CustomerCartView';
 import { CustomerMenuView } from './CustomerMenuView';
 import { CustomerOrderStatusView } from './CustomerOrderStatusView';
@@ -17,7 +20,7 @@ import { CustomerOrderStatusView } from './CustomerOrderStatusView';
 type CustomerPage = 'menu' | 'cart' | 'status';
 
 export function CustomerShell() {
-  const { state, cart, myOrderIds, setActiveOrderId, soundEnabled, toggleSound } = useCafe();
+  const { state, now, cart, myOrderIds, setActiveOrderId, soundEnabled, toggleSound } = useCafe();
   const [page, setPage] = useState<CustomerPage>('menu');
 
   const cartCount = calculateCartItemCount(cart);
@@ -38,10 +41,10 @@ export function CustomerShell() {
     [myOrders]
   );
 
-  const liveWaitMinutes = useMemo(
-    () => estimateExpressWaitMinutes(state.orders, cart, state.menuItems),
-    [state.orders, cart, state.menuItems]
-  );
+  const nextSlot = useMemo(() => {
+    const slots = generateUpcomingPickupSlots(state.orders, now, 8, state.slotBaselineLoads);
+    return slots.find((s) => !s.isFull) ?? slots[0] ?? null;
+  }, [state.orders, now, state.slotBaselineLoads]);
 
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-[#111F19]">
@@ -68,7 +71,9 @@ export function CustomerShell() {
                   }`}
                 />
                 {state.storeStatus.isOpen
-                  ? `Buka · Estimasi ~${liveWaitMinutes} mnt`
+                  ? nextSlot
+                    ? `Buka · Slot tercepat ${nextSlot.timeLabel} WIB`
+                    : 'Buka · Pesan Online'
                   : 'Order Online Dijeda'}
               </span>
             </div>

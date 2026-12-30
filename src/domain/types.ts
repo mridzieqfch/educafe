@@ -81,8 +81,10 @@ export interface DynamicPickupSlot {
   id: string;
   timeLabel: string; // e.g., "14.30"
   minutesFromMidnight: number;
-  offsetMinutes: number; // +15, +30, etc.
-  capacity: number;
+  offsetMinutes: number; // >= 15
+  capacity: number; // 10
+  baselineUsed: number;
+  onlineUsed: number;
   used: number;
   remaining: number;
   isFull: boolean;
@@ -159,6 +161,8 @@ export interface CafeState {
   dailyOrderSequence: number;
   /** Baseline average waiting time in minutes observed before web ordering (FlexSim study) */
   manualBaselineMinutes: number;
+  /** Per-slot initial queue load keyed by HH.MM (e.g. first slot starts at 8/10) */
+  slotBaselineLoads: Record<string, number>;
 }
 
 export interface ToastMessage {

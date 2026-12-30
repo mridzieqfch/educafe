@@ -1,4 +1,5 @@
 import {
+  createDefaultSlotBaselineLoads,
   formatMinutesAsTime,
   formatTimeFromDate,
   generatePickupPin,
@@ -633,8 +634,8 @@ export function createSeedOrders(now: Date = new Date()): Order[] {
       customerName: 'Nadia Putri',
       customerUnit: 'Teknik Elektro · 2022',
       pickupType: 'terjadwal',
-      pickupLabel: `Ambil pukul ${formatMinutesAsTime(nowMins + 15)} WIB`,
-      pickupTime: formatMinutesAsTime(nowMins + 15),
+      pickupLabel: `Ambil pukul ${formatMinutesAsTime(nowMins + 5)} WIB`,
+      pickupTime: formatMinutesAsTime(nowMins + 5),
       estimatedWaitMinutes: 5,
       items: [
         {
@@ -809,5 +810,6 @@ export function createInitialCafeState(now: Date = new Date()): CafeState {
     },
     dailyOrderSequence: 3, // Next customer order will be A-004
     manualBaselineMinutes: MANUAL_QUEUE_BASELINE_MINUTES,
+    slotBaselineLoads: createDefaultSlotBaselineLoads(now),
   };
 }

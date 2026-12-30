@@ -34,7 +34,7 @@ import type {
   ToastMessage,
 } from '../domain/types';
 
-const STATE_STORAGE_KEY = 'educafe_itpln_state_v5';
+const STATE_STORAGE_KEY = 'educafe_itpln_state_v6';
 const CART_STORAGE_KEY = 'educafe_itpln_cart_v5';
 const PROFILE_STORAGE_KEY = 'educafe_itpln_profile_v5';
 const MY_ORDERS_STORAGE_KEY = 'educafe_itpln_my_orders_v5';
@@ -565,6 +565,7 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
         menuItems: current.menuItems,
         orders: current.orders,
         vouchers: current.vouchers,
+        slotBaselineLoads: current.slotBaselineLoads,
         dailySequence: nextSequence,
         customerName: input.customerName,
         customerUnit: input.customerUnit,

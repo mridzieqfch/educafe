@@ -14,7 +14,9 @@ import type {
 } from './types';
 
 export const MANUAL_QUEUE_BASELINE_MINUTES = 15;
-export const SLOT_CAPACITY = 8;
+export const MIN_PICKUP_LEAD_MINUTES = 15;
+export const SLOT_INTERVAL_MINUTES = 15;
+export const SLOT_CAPACITY = 10;
 
 export function formatRupiah(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.max(0, Math.round(amount)) : 0;
@@ -298,32 +300,62 @@ export function evaluateVoucher(
 }
 
 /**
- * Dynamically generates upcoming 15-minute pickup slots relative to current real time
- * so scheduled pickup always works regardless of presentation time of day.
+ * Creates initial demo baseline loads anchored to the upcoming 15-minute slots:
+ * Slot 1 starts at 8/10 (2 remaining) so presenters can easily demonstrate reaching 10/10
+ * and overflowing to the next 15-minute slot.
+ */
+export function createDefaultSlotBaselineLoads(now: Date = new Date()): Record<string, number> {
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const firstSlotMinutes =
+    Math.ceil((currentMinutes + MIN_PICKUP_LEAD_MINUTES) / SLOT_INTERVAL_MINUTES) *
+    SLOT_INTERVAL_MINUTES;
+
+  return {
+    [formatMinutesAsTime(firstSlotMinutes)]: 8,
+    [formatMinutesAsTime(firstSlotMinutes + SLOT_INTERVAL_MINUTES)]: 3,
+    [formatMinutesAsTime(firstSlotMinutes + SLOT_INTERVAL_MINUTES * 2)]: 1,
+  };
+}
+
+/**
+ * Generates upcoming 15-minute pickup slots starting at least 15 minutes after `now`.
+ * Each slot has a strict capacity of 10 orders. When full (10/10), customers must pick
+ * the next available 15-minute slot.
  */
 export function generateUpcomingPickupSlots(
   orders: Order[],
   now: Date = new Date(),
-  count: number = 6
+  count: number = 8,
+  slotBaselineLoads?: Record<string, number>
 ): DynamicPickupSlot[] {
   const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  // Round up to next 15-minute mark, with at least 15 minutes lead time
-  const minTarget = currentMinutes + 15;
-  const firstSlotMinutes = Math.ceil(minTarget / 15) * 15;
+  const minTarget = currentMinutes + MIN_PICKUP_LEAD_MINUTES;
+  const firstSlotMinutes = Math.ceil(minTarget / SLOT_INTERVAL_MINUTES) * SLOT_INTERVAL_MINUTES;
 
   const activeOrders = orders.filter(
     (o) => o.status !== 'Dibatalkan' && o.status !== 'Selesai'
   );
 
+  // Check if any persisted baseline matches the current upcoming window; if not, seed the current window
+  const windowLabels: string[] = [];
+  for (let i = 0; i < count; i++) {
+    windowLabels.push(formatMinutesAsTime(firstSlotMinutes + i * SLOT_INTERVAL_MINUTES));
+  }
+  const hasMatchingBaseline =
+    slotBaselineLoads &&
+    windowLabels.some((label) => (slotBaselineLoads[label] ?? 0) > 0);
+  const effectiveBaselines = hasMatchingBaseline
+    ? slotBaselineLoads!
+    : createDefaultSlotBaselineLoads(now);
+
   const slots: DynamicPickupSlot[] = [];
   for (let i = 0; i < count; i++) {
-    const mins = firstSlotMinutes + i * 15;
+    const mins = firstSlotMinutes + i * SLOT_INTERVAL_MINUTES;
     const timeLabel = formatMinutesAsTime(mins);
     const id = `slot-${timeLabel.replace('.', '')}`;
-    const onlineCount = activeOrders.filter((o) => o.pickupTime === timeLabel).length;
-    // Realistic light campus load baseline on peak slots
-    const baselineLoad = i === 0 ? 2 : i === 1 ? 3 : i === 2 ? 1 : 0;
-    const used = Math.min(SLOT_CAPACITY, onlineCount + baselineLoad);
+    const onlineUsed = activeOrders.filter((o) => o.pickupTime === timeLabel).length;
+    const baselineUsed = effectiveBaselines[timeLabel] ?? 0;
+    const used = Math.min(SLOT_CAPACITY, onlineUsed + baselineUsed);
     const remaining = Math.max(0, SLOT_CAPACITY - used);
     slots.push({
       id,
@@ -331,6 +363,8 @@ export function generateUpcomingPickupSlots(
       minutesFromMidnight: mins % 1440,
       offsetMinutes: mins - currentMinutes,
       capacity: SLOT_CAPACITY,
+      baselineUsed,
+      onlineUsed,
       used,
       remaining,
       isFull: remaining === 0,
@@ -393,6 +427,7 @@ export function buildOrderFromCart(params: {
   menuItems: MenuItem[];
   orders: Order[];
   vouchers: Voucher[];
+  slotBaselineLoads?: Record<string, number>;
   dailySequence: number;
   customerName: string;
   customerUnit?: string;
@@ -410,6 +445,7 @@ export function buildOrderFromCart(params: {
     menuItems,
     orders,
     vouchers,
+    slotBaselineLoads,
     dailySequence,
     customerName,
     customerUnit,
@@ -478,8 +514,23 @@ export function buildOrderFromCart(params: {
   const estimatedWaitMinutes = estimateExpressWaitMinutes(orders, cart, menuItems);
   const normalizedChosenTime = normalizePickupTime(scheduledSlotTime);
 
-  if (source === 'online' && !normalizedChosenTime) {
-    return { error: 'Silakan pilih waktu pengambilan terlebih dahulu.' };
+  if (source === 'online') {
+    if (!normalizedChosenTime) {
+      return { error: 'Silakan pilih slot waktu pengambilan terlebih dahulu.' };
+    }
+    const upcomingSlots = generateUpcomingPickupSlots(orders, now, 12, slotBaselineLoads);
+    const matchedSlot = upcomingSlots.find((s) => s.timeLabel === normalizedChosenTime);
+    if (!matchedSlot) {
+      return {
+        error:
+          'Waktu pengambilan minimal 15 menit setelah pembayaran. Silakan pilih slot yang tersedia.',
+      };
+    }
+    if (matchedSlot.isFull) {
+      return {
+        error: `Kuota slot ${matchedSlot.timeLabel} WIB sudah penuh (${SLOT_CAPACITY}/${SLOT_CAPACITY}). Silakan pilih slot 15 menit berikutnya.`,
+      };
+    }
   }
 
   const pickupTime = normalizedChosenTime ?? formatTimeFromDate(now);

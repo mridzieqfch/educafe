@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   ChevronLeft,
   Clock,
@@ -22,10 +23,12 @@ import {
   evaluateVoucher,
   formatCustomizationSummary,
   formatRupiah,
+  generateUpcomingPickupSlots,
   getPaymentMethodLabel,
   getUnitPriceWithAddons,
   getVariantBasePrice,
-  normalizePickupTime,
+  MIN_PICKUP_LEAD_MINUTES,
+  SLOT_CAPACITY,
 } from '../../domain/cafeLogic';
 import type { EwalletProvider, PaymentMethod } from '../../domain/types';
 import { QrCodeSvg } from '../QrCodeSvg';
@@ -37,21 +40,6 @@ interface CustomerCartViewProps {
 
 const EWALLET_PROVIDERS: EwalletProvider[] = ['GoPay', 'OVO', 'DANA', 'ShopeePay'];
 
-const QUICK_PICKUP_TIMES = [
-  '08:30',
-  '09:00',
-  '10:00',
-  '11:00',
-  '12:00',
-  '12:30',
-  '13:00',
-  '14:00',
-  '15:00',
-  '16:00',
-  '16:30',
-  '17:00',
-];
-
 const QUICK_NAMES = [
   { name: 'Raka Pratama', unit: 'TI · 2023' },
   { name: 'Dina Maharani', unit: 'Teknik Elektro · 2022' },
@@ -61,6 +49,7 @@ const QUICK_NAMES = [
 export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewProps) {
   const {
     state,
+    now,
     customerProfile,
     cart,
     updateCartQty,
@@ -70,8 +59,8 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
 
   const [customerName, setCustomerName] = useState(customerProfile.name);
   const [customerUnit, setCustomerUnit] = useState(customerProfile.unitOrNim);
-  // Empty by default so pickup time is never auto-selected; strictly chosen by customer
-  const [selectedPickupTime, setSelectedPickupTime] = useState<string>('');
+  // Empty by default so customer explicitly chooses their own pickup slot
+  const [selectedSlotTime, setSelectedSlotTime] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('qris');
   const [ewalletProvider, setEwalletProvider] = useState<EwalletProvider>('GoPay');
   const [voucherInput, setVoucherInput] = useState('');
@@ -80,12 +69,32 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
   const [orderNote, setOrderNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const timeInputRef = useRef<HTMLInputElement>(null);
-
   // Realistic Payment Modal State
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(300);
+
+  const slots = useMemo(
+    () => generateUpcomingPickupSlots(state.orders, now, 8, state.slotBaselineLoads),
+    [state.orders, now, state.slotBaselineLoads]
+  );
+
+  const earliestAvailableSlot = useMemo(
+    () => slots.find((s) => !s.isFull) ?? null,
+    [slots]
+  );
+
+  const selectedSlot = useMemo(
+    () => slots.find((s) => s.timeLabel === selectedSlotTime) ?? null,
+    [slots, selectedSlotTime]
+  );
+
+  // Clear selection if previously chosen slot becomes full or expired
+  useEffect(() => {
+    if (selectedSlotTime && (!selectedSlot || selectedSlot.isFull)) {
+      setSelectedSlotTime('');
+    }
+  }, [selectedSlotTime, selectedSlot]);
 
   useEffect(() => {
     if (!paymentModalOpen) return;
@@ -110,7 +119,6 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
   }, [cart, state.menuItems]);
 
   const subtotal = calculateCartTotal(cart, state.menuItems);
-  const formattedChosenTime = normalizePickupTime(selectedPickupTime);
 
   const voucherEval = useMemo(
     () => evaluateVoucher(appliedVoucher, subtotal, state.vouchers),
@@ -151,9 +159,14 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
       setFormError('Keranjang masih kosong.');
       return false;
     }
-    if (!formattedChosenTime) {
-      setFormError('Silakan pilih waktu pengambilan terlebih dahulu.');
-      timeInputRef.current?.focus();
+    if (!selectedSlot) {
+      setFormError('Silakan pilih slot waktu pengambilan terlebih dahulu.');
+      return false;
+    }
+    if (selectedSlot.isFull) {
+      setFormError(
+        `Slot ${selectedSlot.timeLabel} WIB sudah penuh (${SLOT_CAPACITY}/${SLOT_CAPACITY}). Pilih slot 15 menit berikutnya.`
+      );
       return false;
     }
     if (customerName.trim().length < 2) {
@@ -164,8 +177,8 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
   };
 
   const finalizeOrder = () => {
-    if (!formattedChosenTime) {
-      setFormError('Silakan pilih waktu pengambilan terlebih dahulu.');
+    if (!selectedSlot || selectedSlot.isFull) {
+      setFormError('Slot pengambilan belum dipilih atau sudah penuh.');
       setPaymentModalOpen(false);
       setVerifyingPayment(false);
       return;
@@ -174,7 +187,7 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
     const res = placeOrder({
       customerName: customerName.trim(),
       customerUnit: customerUnit.trim(),
-      pickupTime: formattedChosenTime,
+      pickupTime: selectedSlot.timeLabel,
       paymentMethod,
       ewalletProvider: paymentMethod === 'ewallet' ? ewalletProvider : undefined,
       voucherCode: voucherEval.valid ? appliedVoucher : undefined,
@@ -233,6 +246,7 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
 
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const ss = String(secondsLeft % 60).padStart(2, '0');
+  const firstSlotFull = slots[0]?.isFull ?? false;
 
   return (
     <div className="space-y-6">
@@ -251,24 +265,24 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
             Checkout Pesanan
           </h1>
           <p className="text-xs sm:text-sm text-[#52665E]">
-            Tentukan jam pengambilan sesuai jadwalmu agar tidak perlu antre di counter.
+            Pilih slot pengambilan minimal {MIN_PICKUP_LEAD_MINUTES} menit setelah pembayaran.
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Pickup Time, Customer Info, Items, Payment */}
+        {/* Left Column: Pickup Slot, Customer Info, Items, Payment */}
         <div className="lg:col-span-7 space-y-5">
-          {/* 1. Waktu Pengambilan — Strictly Customer Chosen */}
+          {/* 1. Waktu Pengambilan — 15-Minute Slots with Strict Quota 10 */}
           <section className="rounded-3xl bg-white border border-[#E2EAE5] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-extrabold text-[#111F19] inline-flex items-center gap-2">
                 <Clock className="w-4 h-4 text-[#0F6B54]" aria-hidden="true" />
                 1. Pilih Waktu Pengambilan <span className="text-[#DC2626]">*</span>
               </h2>
-              {formattedChosenTime ? (
+              {selectedSlot ? (
                 <span className="text-xs font-bold text-[#0F6B54] bg-[#E8F5EF] px-3 py-1 rounded-full tabular-nums">
-                  Dipilih: {formattedChosenTime} WIB
+                  Dipilih: {selectedSlot.timeLabel} WIB
                 </span>
               ) : (
                 <span className="text-xs font-semibold text-[#B45309] bg-[#FEF3C7] px-2.5 py-0.5 rounded-full">
@@ -277,60 +291,107 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
               )}
             </div>
 
-            {/* Custom Time Picker Input */}
-            <div className="rounded-2xl bg-[#F7FAF8] border border-[#DCE6E0] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <label
-                  htmlFor="pickup-time-input"
-                  className="block text-xs font-bold text-[#111F19]"
-                >
-                  Atur Jam Pengambilan (WIB)
-                </label>
-                <p className="text-[11px] text-[#5A6E66] mt-0.5">
-                  Pilih jam bebas sesuai keinginanmu, atau klik pilihan cepat di bawah.
-                </p>
-              </div>
-              <input
-                ref={timeInputRef}
-                id="pickup-time-input"
-                type="time"
-                value={selectedPickupTime}
-                onChange={(e) => {
-                  setSelectedPickupTime(e.target.value);
-                  if (formError) setFormError(null);
-                }}
-                className="h-11 px-3.5 rounded-xl border border-[#C6D8CE] bg-white text-sm font-bold text-[#111F19] tabular-nums focus:outline-none focus:border-[#0F6B54] shrink-0"
-              />
+            {/* Rules Banner */}
+            <div className="rounded-2xl bg-[#F5FAF7] border border-[#DCEAE2] px-3.5 py-2.5 text-xs text-[#355447] leading-relaxed">
+              Pesanan dapat diambil <strong>minimal {MIN_PICKUP_LEAD_MINUTES} menit setelah dibayar</strong>.
+              Setiap slot 15 menit dibatasi maksimal <strong>{SLOT_CAPACITY} antrean</strong> agar tidak
+              menumpuk.
             </div>
 
-            {/* Quick Select Time Grid */}
-            <div>
-              <p className="text-xs font-semibold text-[#52665E] mb-2">
-                Pilihan jam cepat (Operasional {state.storeStatus.openHoursLabel}):
-              </p>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {QUICK_PICKUP_TIMES.map((timeVal) => {
-                  const display = timeVal.replace(':', '.');
-                  const active = selectedPickupTime === timeVal;
-                  return (
-                    <button
-                      key={timeVal}
-                      type="button"
-                      onClick={() => {
-                        setSelectedPickupTime(timeVal);
-                        if (formError) setFormError(null);
-                      }}
-                      className={`h-10 rounded-xl border text-xs sm:text-sm font-bold tabular-nums transition-all ${
-                        active
-                          ? 'border-[#0F6B54] bg-[#0F6B54] text-white shadow-xs'
-                          : 'border-[#DCE6E0] bg-white text-[#111F19] hover:border-[#0F6B54] hover:bg-[#F3F9F6]'
+            {/* Overflow notice when first slot reaches 10/10 */}
+            {firstSlotFull && earliestAvailableSlot && (
+              <div className="rounded-2xl bg-[#FEF3C7] border border-[#FCD34D] px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#92400E]">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Slot <strong>{slots[0].timeLabel} WIB</strong> sudah penuh ({SLOT_CAPACITY}/{SLOT_CAPACITY}).
+                  Silakan pilih slot berikutnya mulai <strong>{earliestAvailableSlot.timeLabel} WIB</strong>.
+                </span>
+              </div>
+            )}
+
+            {/* Slot Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {slots.map((slot) => {
+                const active = selectedSlotTime === slot.timeLabel;
+                const isEarliest = earliestAvailableSlot?.id === slot.id;
+                const isAlmostFull = !slot.isFull && slot.used >= 8;
+                const fillPct = Math.min(100, Math.round((slot.used / slot.capacity) * 100));
+
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    disabled={slot.isFull}
+                    onClick={() => {
+                      setSelectedSlotTime(slot.timeLabel);
+                      if (formError) setFormError(null);
+                    }}
+                    className={`relative p-3 rounded-2xl border text-left transition-all ${
+                      active
+                        ? 'border-[#0F6B54] bg-[#0F6B54] text-white shadow-sm'
+                        : slot.isFull
+                          ? 'border-[#E5EAE7] bg-[#F4F6F5] text-[#94A39B]'
+                          : 'border-[#DCE6E0] bg-white text-[#111F19] hover:border-[#0F6B54] hover:bg-[#F4FAF7]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-sm font-extrabold tabular-nums">
+                        {slot.timeLabel} WIB
+                      </span>
+                      {isEarliest && !slot.isFull && (
+                        <span
+                          className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[#E6F5EE] text-[#0F6B54]'
+                          }`}
+                        >
+                          Tercepat
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between text-[11px] font-semibold tabular-nums">
+                      <span
+                        className={
+                          active
+                            ? 'text-[#D1FAE5]'
+                            : slot.isFull
+                              ? 'text-[#DC2626] font-bold'
+                              : isAlmostFull
+                                ? 'text-[#B45309] font-bold'
+                                : 'text-[#52665E]'
+                        }
+                      >
+                        {slot.isFull ? 'Penuh' : `Sisa ${slot.remaining}`}
+                      </span>
+                      <span className={active ? 'text-white/85' : 'text-[#6B8077]'}>
+                        {slot.used}/{slot.capacity}
+                      </span>
+                    </div>
+
+                    {/* Quota bar */}
+                    <div
+                      className={`mt-1.5 h-1.5 rounded-full overflow-hidden ${
+                        active ? 'bg-white/25' : 'bg-[#E7EFEA]'
                       }`}
                     >
-                      {display} WIB
-                    </button>
-                  );
-                })}
-              </div>
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          active
+                            ? 'bg-white'
+                            : slot.isFull
+                              ? 'bg-[#EF4444]'
+                              : isAlmostFull
+                                ? 'bg-[#F59E0B]'
+                                : 'bg-[#0F6B54]'
+                        }`}
+                        style={{ width: `${fillPct}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -638,9 +699,11 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
 
             <div className="space-y-2 text-sm">
               <div className="flex justify-between text-[#52665E]">
-                <span>Waktu Pengambilan</span>
+                <span>Slot Pengambilan</span>
                 <span className="font-bold text-[#111F19] tabular-nums">
-                  {formattedChosenTime ? `${formattedChosenTime} WIB` : 'Belum dipilih'}
+                  {selectedSlot
+                    ? `${selectedSlot.timeLabel} WIB (Sisa ${selectedSlot.remaining})`
+                    : 'Belum dipilih'}
                 </span>
               </div>
               <div className="flex justify-between text-[#52665E]">
@@ -691,14 +754,14 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
 
             <p className="text-[11px] text-[#60756C] flex items-center justify-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#0F6B54]" aria-hidden="true" />
-              Pesanan disiapkan sesuai jam pengambilan yang kamu pilih
+              Kuota slot langsung dikunci begitu pembayaran terkonfirmasi
             </p>
           </div>
         </aside>
       </div>
 
       {/* Realistic QRIS / E-Wallet Payment Modal */}
-      {paymentModalOpen && (
+      {paymentModalOpen && selectedSlot && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
           <div
             role="dialog"
@@ -751,8 +814,8 @@ export function CustomerCartView({ onBack, onOrderConfirmed }: CustomerCartViewP
               <div className="rounded-xl bg-[#F8FBF9] border border-[#E2ECE6] px-3.5 py-2.5 text-[11px] text-[#4C6259] text-left">
                 <strong>Merchant:</strong> EduCafe ITPLN · Duri Kosambi
                 <br />
-                <strong>Pemesan:</strong> {customerName} · Ambil pukul{' '}
-                <strong>{formattedChosenTime} WIB</strong>
+                <strong>Pemesan:</strong> {customerName} · Slot ambil{' '}
+                <strong>{selectedSlot.timeLabel} WIB</strong>
               </div>
 
               <button
