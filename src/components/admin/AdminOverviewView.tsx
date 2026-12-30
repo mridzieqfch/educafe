@@ -160,12 +160,12 @@ export function AdminOverviewView({ onGoToOrders }: AdminOverviewViewProps) {
                       : 'border-[#DFE6F0] bg-[#F8FAFC]'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-extrabold text-[#141E30] tabular-nums">
-                    {slot.timeLabel}
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-extrabold text-[#141E30] tabular-nums">
+                    {slot.rangeLabel}
                   </span>
                   <span
-                    className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                    className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md shrink-0 ${
                       slot.isFull
                         ? 'bg-[#DC2626] text-white'
                         : almostFull

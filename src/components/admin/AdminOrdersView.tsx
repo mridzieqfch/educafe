@@ -29,7 +29,7 @@ export function AdminOrdersView() {
   const [walkInName, setWalkInName] = useState('');
   const [walkInMenuId, setWalkInMenuId] = useState(state.menuItems[0]?.id ?? '');
   const [walkInQty, setWalkInQty] = useState(1);
-  const [walkInPayment, setWalkInPayment] = useState<PaymentMethod>('kasir');
+  const [walkInPayment, setWalkInPayment] = useState<PaymentMethod>('qris');
   const [walkInError, setWalkInError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -254,9 +254,11 @@ export function AdminOrdersView() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#334155] mb-1">Pembayaran</label>
+              <label className="block text-xs font-bold text-[#334155] mb-1">
+                Pembayaran (Non-Tunai)
+              </label>
               <div className="grid grid-cols-2 gap-2">
-                {(['kasir', 'qris'] as const).map((pm) => (
+                {(['qris', 'ewallet'] as const).map((pm) => (
                   <button
                     key={pm}
                     type="button"
@@ -267,7 +269,7 @@ export function AdminOrdersView() {
                         : 'border-[#CBD5E1] text-[#475569]'
                     }`}
                   >
-                    {pm === 'kasir' ? 'Tunai di Kasir' : 'QRIS'}
+                    {pm === 'qris' ? 'QRIS' : 'E-Wallet'}
                   </button>
                 ))}
               </div>

@@ -17,6 +17,7 @@ import {
   formatCustomizationSummary,
   formatTimeFromDate,
   getBaristaBatchSummary,
+  getEarlyPickupInfo,
 } from '../../domain/cafeLogic';
 import type { Order } from '../../domain/types';
 
@@ -53,8 +54,8 @@ export function BaristaQueueView() {
                 Layar Antrean Barista
               </h1>
               <p className="text-xs sm:text-sm text-[#94A3B8]">
-                Pesanan online &amp; kasir masuk otomatis secara real-time. Klik 1x untuk ubah
-                status.
+                Menandai &ldquo;Siap Diambil&rdquo; lebih cepat sebelum 15 menit otomatis mengirim
+                notifikasi siap lebih awal ke pelanggan.
               </p>
             </div>
           </div>
@@ -213,6 +214,7 @@ export function BaristaQueueView() {
                   <OrderTicketCard
                     key={order.id}
                     order={order}
+                    now={now}
                     accent="emerald"
                     showPin
                     primaryAction={
@@ -249,15 +251,18 @@ export function BaristaQueueView() {
 
 function OrderTicketCard({
   order,
+  now,
   accent,
   showPin = false,
   primaryAction,
 }: {
   order: Order;
+  now?: Date;
   accent: 'amber' | 'sky' | 'emerald';
   showPin?: boolean;
   primaryAction: React.ReactNode;
 }) {
+  const earlyInfo = now ? getEarlyPickupInfo(order, now) : { isEarly: false, minutesEarlier: 0 };
   const borderClass =
     accent === 'amber'
       ? 'border-[#3B3019]'
@@ -276,11 +281,16 @@ function OrderTicketCard({
     <article className={`rounded-2xl bg-[#1A242A] border ${borderClass} p-4 space-y-3.5 shadow-sm`}>
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className={`px-2 py-0.5 rounded-lg text-base font-extrabold tabular-nums ${codeClass}`}>
               {order.code}
             </span>
             <span className="text-xs font-semibold text-[#94A3B8]">{order.pickupTime} WIB</span>
+            {earlyInfo.isEarly && (
+              <span className="px-1.5 py-0.5 rounded-md bg-[#10B981]/20 text-[#6EE7B7] text-[10px] font-bold">
+                Siap Lebih Awal
+              </span>
+            )}
           </div>
           <p className="mt-1.5 text-sm font-bold text-white leading-snug">
             {order.customerName}

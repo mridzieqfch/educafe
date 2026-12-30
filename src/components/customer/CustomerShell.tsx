@@ -12,6 +12,7 @@ import { useCafe } from '../../context/CafeContext';
 import {
   calculateCartItemCount,
   generateUpcomingPickupSlots,
+  getEarlyPickupInfo,
 } from '../../domain/cafeLogic';
 import { CustomerCartView } from './CustomerCartView';
 import { CustomerMenuView } from './CustomerMenuView';
@@ -39,6 +40,11 @@ export function CustomerShell() {
   const readyOrder = useMemo(
     () => myOrders.find((o) => o.status === 'Siap diambil') ?? null,
     [myOrders]
+  );
+
+  const readyEarlyInfo = useMemo(
+    () => (readyOrder ? getEarlyPickupInfo(readyOrder, now) : { isEarly: false, minutesEarlier: 0 }),
+    [readyOrder, now]
   );
 
   const nextSlot = useMemo(() => {
@@ -204,10 +210,14 @@ export function CustomerShell() {
                   <span className="px-1.5 py-0.5 rounded bg-white text-[#0B5643] font-extrabold tabular-nums">
                     {readyOrder.code}
                   </span>{' '}
-                  sudah siap diambil!
+                  {readyEarlyInfo.isEarly
+                    ? 'selesai lebih awal & siap diambil!'
+                    : 'sudah siap diambil!'}
                 </p>
                 <p className="text-xs text-[#D1FAE5] mt-0.5 truncate">
-                  Tunjukkan nomor antrean &amp; PIN {readyOrder.pickupPin} di counter EduCafe.
+                  {readyEarlyInfo.isEarly
+                    ? `Lebih cepat ${readyEarlyInfo.minutesEarlier} mnt dari jadwal ${readyOrder.pickupTime} WIB · Tunjukkan PIN ${readyOrder.pickupPin} di counter.`
+                    : `Tunjukkan nomor antrean & PIN ${readyOrder.pickupPin} di counter EduCafe.`}
                 </p>
               </div>
             </div>

@@ -36,11 +36,7 @@ export function formatMinutesAsTime(totalMinutes: number): string {
   return `${hh}.${mm}`;
 }
 
-/**
- * Normalizes user-chosen time strings like "12:15" or "12.15" into "12.15".
- * Returns null if empty or invalid.
- */
-export function normalizePickupTime(raw?: string): string | null {
+export function parseTimeToMinutes(raw?: string): number | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   const match = trimmed.match(/^(\d{1,2})[:.](\d{2})$/);
@@ -50,7 +46,28 @@ export function normalizePickupTime(raw?: string): string | null {
   if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
     return null;
   }
-  return `${String(hh).padStart(2, '0')}.${String(mm).padStart(2, '0')}`;
+  return hh * 60 + mm;
+}
+
+/**
+ * Normalizes user-chosen time strings like "12:15" or "12.15" into "12.15".
+ * Returns null if empty or invalid.
+ */
+export function normalizePickupTime(raw?: string): string | null {
+  const mins = parseTimeToMinutes(raw);
+  if (mins === null) return null;
+  return formatMinutesAsTime(mins);
+}
+
+export function getBucketStartMinutes(totalMinutes: number): number {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440;
+  return Math.floor(normalized / SLOT_INTERVAL_MINUTES) * SLOT_INTERVAL_MINUTES;
+}
+
+export function getBucketKeyForTime(rawTime?: string): string | null {
+  const mins = parseTimeToMinutes(rawTime);
+  if (mins === null) return null;
+  return formatMinutesAsTime(getBucketStartMinutes(mins));
 }
 
 export function formatOrderCode(sequence: number): string {
@@ -300,27 +317,26 @@ export function evaluateVoucher(
 }
 
 /**
- * Creates initial demo baseline loads anchored to the upcoming 15-minute slots:
- * Slot 1 starts at 8/10 (2 remaining) so presenters can easily demonstrate reaching 10/10
- * and overflowing to the next 15-minute slot.
+ * Creates initial demo baseline loads anchored to the upcoming 15-minute quota buckets:
+ * First bucket (containing now + 15 min) starts at 8/10 (2 remaining) so presenters
+ * can demonstrate reaching 10/10 and overflowing to the next 15-minute window.
  */
 export function createDefaultSlotBaselineLoads(now: Date = new Date()): Record<string, number> {
   const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const firstSlotMinutes =
-    Math.ceil((currentMinutes + MIN_PICKUP_LEAD_MINUTES) / SLOT_INTERVAL_MINUTES) *
-    SLOT_INTERVAL_MINUTES;
+  const minPickupMinutes = currentMinutes + MIN_PICKUP_LEAD_MINUTES;
+  const firstBucketStart = getBucketStartMinutes(minPickupMinutes);
 
   return {
-    [formatMinutesAsTime(firstSlotMinutes)]: 8,
-    [formatMinutesAsTime(firstSlotMinutes + SLOT_INTERVAL_MINUTES)]: 3,
-    [formatMinutesAsTime(firstSlotMinutes + SLOT_INTERVAL_MINUTES * 2)]: 1,
+    [formatMinutesAsTime(firstBucketStart)]: 8,
+    [formatMinutesAsTime(firstBucketStart + SLOT_INTERVAL_MINUTES)]: 3,
+    [formatMinutesAsTime(firstBucketStart + SLOT_INTERVAL_MINUTES * 2)]: 1,
   };
 }
 
 /**
- * Generates upcoming 15-minute pickup slots starting at least 15 minutes after `now`.
- * Each slot has a strict capacity of 10 orders. When full (10/10), customers must pick
- * the next available 15-minute slot.
+ * Generates upcoming 15-minute quota windows starting from the bucket containing (now + 15 min).
+ * Example: at 21.31, min pickup is 21.46 -> first bucket is 21.45 - 21.59 (earliest pick 21.46),
+ * next bucket is 22.00 - 22.14 (earliest pick 22.00), each capped at 10 orders.
  */
 export function generateUpcomingPickupSlots(
   orders: Order[],
@@ -329,39 +345,52 @@ export function generateUpcomingPickupSlots(
   slotBaselineLoads?: Record<string, number>
 ): DynamicPickupSlot[] {
   const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const minTarget = currentMinutes + MIN_PICKUP_LEAD_MINUTES;
-  const firstSlotMinutes = Math.ceil(minTarget / SLOT_INTERVAL_MINUTES) * SLOT_INTERVAL_MINUTES;
+  const minPickupMinutes = currentMinutes + MIN_PICKUP_LEAD_MINUTES;
+  const firstBucketStart = getBucketStartMinutes(minPickupMinutes);
 
   const activeOrders = orders.filter(
     (o) => o.status !== 'Dibatalkan' && o.status !== 'Selesai'
   );
 
   // Check if any persisted baseline matches the current upcoming window; if not, seed the current window
-  const windowLabels: string[] = [];
+  const windowKeys: string[] = [];
   for (let i = 0; i < count; i++) {
-    windowLabels.push(formatMinutesAsTime(firstSlotMinutes + i * SLOT_INTERVAL_MINUTES));
+    windowKeys.push(formatMinutesAsTime(firstBucketStart + i * SLOT_INTERVAL_MINUTES));
   }
   const hasMatchingBaseline =
     slotBaselineLoads &&
-    windowLabels.some((label) => (slotBaselineLoads[label] ?? 0) > 0);
+    windowKeys.some((key) => (slotBaselineLoads[key] ?? 0) > 0);
   const effectiveBaselines = hasMatchingBaseline
     ? slotBaselineLoads!
     : createDefaultSlotBaselineLoads(now);
 
   const slots: DynamicPickupSlot[] = [];
   for (let i = 0; i < count; i++) {
-    const mins = firstSlotMinutes + i * SLOT_INTERVAL_MINUTES;
-    const timeLabel = formatMinutesAsTime(mins);
-    const id = `slot-${timeLabel.replace('.', '')}`;
-    const onlineUsed = activeOrders.filter((o) => o.pickupTime === timeLabel).length;
-    const baselineUsed = effectiveBaselines[timeLabel] ?? 0;
+    const bucketStart = firstBucketStart + i * SLOT_INTERVAL_MINUTES;
+    const bucketEnd = bucketStart + SLOT_INTERVAL_MINUTES - 1;
+    const bucketKey = formatMinutesAsTime(bucketStart);
+    const endLabel = formatMinutesAsTime(bucketEnd);
+
+    // For the first bucket, earliest selectable minute is exact (now + 15m), e.g., 21.46 inside 21.45-21.59
+    const earliestMins = i === 0 ? Math.max(bucketStart, minPickupMinutes) : bucketStart;
+    const timeLabel = formatMinutesAsTime(earliestMins);
+
+    const onlineUsed = activeOrders.filter(
+      (o) => getBucketKeyForTime(o.pickupTime) === bucketKey
+    ).length;
+    const baselineUsed = effectiveBaselines[bucketKey] ?? 0;
     const used = Math.min(SLOT_CAPACITY, onlineUsed + baselineUsed);
     const remaining = Math.max(0, SLOT_CAPACITY - used);
+
     slots.push({
-      id,
+      id: `slot-${bucketKey.replace('.', '')}`,
+      bucketKey,
+      startLabel: bucketKey,
+      endLabel,
+      rangeLabel: `${bucketKey} – ${endLabel}`,
       timeLabel,
-      minutesFromMidnight: mins % 1440,
-      offsetMinutes: mins - currentMinutes,
+      minutesFromMidnight: earliestMins % 1440,
+      offsetMinutes: earliestMins - currentMinutes,
       capacity: SLOT_CAPACITY,
       baselineUsed,
       onlineUsed,
@@ -371,6 +400,111 @@ export function generateUpcomingPickupSlots(
     });
   }
   return slots;
+}
+
+export interface PickupTimeValidationResult {
+  valid: boolean;
+  normalizedTime?: string;
+  slot?: DynamicPickupSlot;
+  earliestValidTime: string;
+  error?: string;
+}
+
+/**
+ * Validates any free-form pickup time chosen by the customer (e.g. "21:46" or "21.46"):
+ * 1. Must be at least 15 minutes after `now`.
+ * 2. Its 15-minute quota bucket must have < 10 active orders; if full, directs customer
+ *    to the next available 15-minute window.
+ */
+export function validateChosenPickupTime(
+  rawTime: string,
+  orders: Order[],
+  now: Date = new Date(),
+  slotBaselineLoads?: Record<string, number>
+): PickupTimeValidationResult {
+  const slots = generateUpcomingPickupSlots(orders, now, 12, slotBaselineLoads);
+  const firstAvailable = slots.find((s) => !s.isFull) ?? slots[0];
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const minPickupLabel = formatMinutesAsTime(currentMinutes + MIN_PICKUP_LEAD_MINUTES);
+  const earliestValidTime = firstAvailable?.timeLabel ?? minPickupLabel;
+
+  const chosenMins = parseTimeToMinutes(rawTime);
+  if (chosenMins === null) {
+    return {
+      valid: false,
+      earliestValidTime,
+      error: 'Silakan pilih waktu pengambilan terlebih dahulu.',
+    };
+  }
+
+  // Compute forward minute difference from now (handles midnight wrap cleanly)
+  const diffFromNow = (chosenMins - currentMinutes + 1440) % 1440;
+  // Treat differences > 12 hours as past times (e.g. user typed earlier clock time today)
+  if (diffFromNow < MIN_PICKUP_LEAD_MINUTES || diffFromNow > 12 * 60) {
+    return {
+      valid: false,
+      earliestValidTime,
+      error: `Waktu pengambilan minimal ${MIN_PICKUP_LEAD_MINUTES} menit dari sekarang (paling cepat pukul ${minPickupLabel} WIB).`,
+    };
+  }
+
+  const normalizedTime = formatMinutesAsTime(chosenMins);
+  const bucketKey = formatMinutesAsTime(getBucketStartMinutes(chosenMins));
+
+  // Check if chosen time falls in one of the upcoming monitored buckets
+  const matchedSlot = slots.find((s) => s.bucketKey === bucketKey);
+  if (matchedSlot) {
+    if (matchedSlot.isFull) {
+      const nextAvailable =
+        slots.find((s) => !s.isFull && s.offsetMinutes > matchedSlot.offsetMinutes) ??
+        firstAvailable;
+      return {
+        valid: false,
+        earliestValidTime,
+        slot: matchedSlot,
+        error: `Kuota rentang ${matchedSlot.rangeLabel} WIB sudah penuh (${SLOT_CAPACITY}/${SLOT_CAPACITY}). Paling cepat bisa diambil pukul ${nextAvailable?.timeLabel ?? earliestValidTime} WIB.`,
+      };
+    }
+    return { valid: true, normalizedTime, slot: matchedSlot, earliestValidTime };
+  }
+
+  // If chosen time is > 3 hours ahead (beyond 12 preview slots), still check its 15-min bucket capacity
+  const activeInBucket = orders.filter(
+    (o) =>
+      o.status !== 'Dibatalkan' &&
+      o.status !== 'Selesai' &&
+      getBucketKeyForTime(o.pickupTime) === bucketKey
+  ).length;
+  const baseline = slotBaselineLoads?.[bucketKey] ?? 0;
+  const used = Math.min(SLOT_CAPACITY, activeInBucket + baseline);
+  if (used >= SLOT_CAPACITY) {
+    const nextStart = formatMinutesAsTime(getBucketStartMinutes(chosenMins) + SLOT_INTERVAL_MINUTES);
+    return {
+      valid: false,
+      earliestValidTime,
+      error: `Kuota rentang ${bucketKey} WIB sudah penuh (${SLOT_CAPACITY}/${SLOT_CAPACITY}). Pilih mulai pukul ${nextStart} WIB.`,
+    };
+  }
+
+  return { valid: true, normalizedTime, earliestValidTime };
+}
+
+/**
+ * Checks whether an order marked "Siap diambil" was finished earlier than its scheduled pickup time.
+ */
+export function getEarlyPickupInfo(
+  order: Order,
+  now: Date = new Date()
+): { isEarly: boolean; minutesEarlier: number } {
+  if (order.status !== 'Siap diambil') return { isEarly: false, minutesEarlier: 0 };
+  const targetMins = parseTimeToMinutes(order.pickupTime);
+  if (targetMins === null) return { isEarly: false, minutesEarlier: 0 };
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const diff = (targetMins - nowMins + 1440) % 1440;
+  if (diff >= 1 && diff <= 180) {
+    return { isEarly: true, minutesEarlier: diff };
+  }
+  return { isEarly: false, minutesEarlier: 0 };
 }
 
 /**
@@ -404,8 +538,6 @@ export function getPaymentMethodLabel(
       return 'QRIS';
     case 'ewallet':
       return ewalletProvider ? `E-Wallet (${ewalletProvider})` : 'E-Wallet';
-    case 'kasir':
-      return 'Bayar di Kasir';
   }
 }
 
@@ -512,35 +644,27 @@ export function buildOrderFromCart(params: {
   const total = Math.max(0, subtotal - discount);
 
   const estimatedWaitMinutes = estimateExpressWaitMinutes(orders, cart, menuItems);
-  const normalizedChosenTime = normalizePickupTime(scheduledSlotTime);
+  let pickupTime = formatTimeFromDate(now);
 
   if (source === 'online') {
-    if (!normalizedChosenTime) {
-      return { error: 'Silakan pilih slot waktu pengambilan terlebih dahulu.' };
+    const validation = validateChosenPickupTime(
+      scheduledSlotTime ?? '',
+      orders,
+      now,
+      slotBaselineLoads
+    );
+    if (!validation.valid || !validation.normalizedTime) {
+      return { error: validation.error ?? 'Silakan pilih waktu pengambilan yang valid.' };
     }
-    const upcomingSlots = generateUpcomingPickupSlots(orders, now, 12, slotBaselineLoads);
-    const matchedSlot = upcomingSlots.find((s) => s.timeLabel === normalizedChosenTime);
-    if (!matchedSlot) {
-      return {
-        error:
-          'Waktu pengambilan minimal 15 menit setelah pembayaran. Silakan pilih slot yang tersedia.',
-      };
-    }
-    if (matchedSlot.isFull) {
-      return {
-        error: `Kuota slot ${matchedSlot.timeLabel} WIB sudah penuh (${SLOT_CAPACITY}/${SLOT_CAPACITY}). Silakan pilih slot 15 menit berikutnya.`,
-      };
-    }
+    pickupTime = validation.normalizedTime;
   }
 
-  const pickupTime = normalizedChosenTime ?? formatTimeFromDate(now);
   const pickupLabel =
     source === 'kasir' ? 'Langsung di Kasir' : `Ambil pukul ${pickupTime} WIB`;
 
   const code = formatOrderCode(dailySequence);
   const id = `order-${now.getTime()}-${dailySequence}`;
   const timeNow = formatTimeFromDate(now);
-  const isPaidOnline = paymentMethod === 'qris' || paymentMethod === 'ewallet';
 
   const order: Order = {
     id,
@@ -561,7 +685,7 @@ export function buildOrderFromCart(params: {
     total,
     paymentMethod,
     ewalletProvider: paymentMethod === 'ewallet' ? ewalletProvider ?? 'GoPay' : undefined,
-    paymentStatus: isPaidOnline ? 'Lunas' : 'Bayar di Kasir',
+    paymentStatus: 'Lunas',
     orderNote: orderNote?.trim() || undefined,
     status: 'Diterima',
     history: [
@@ -569,9 +693,7 @@ export function buildOrderFromCart(params: {
         status: 'Diterima',
         time: timeNow,
         actor: source === 'kasir' ? 'Admin' : 'Sistem',
-        note: isPaidOnline
-          ? `Pembayaran ${getPaymentMethodLabel(paymentMethod, ewalletProvider)} terverifikasi otomatis`
-          : 'Menunggu pembayaran tunai di kasir saat pengambilan',
+        note: `Pembayaran ${getPaymentMethodLabel(paymentMethod, ewalletProvider)} terverifikasi otomatis`,
       },
     ],
     createdAt: now.getTime(),
@@ -599,9 +721,6 @@ export function transitionOrderStatus(params: {
   let paymentStatus = order.paymentStatus;
   if (nextStatus === 'Dibatalkan' && order.paymentStatus === 'Lunas') {
     paymentStatus = 'Refund';
-  }
-  if (nextStatus === 'Selesai' && order.paymentStatus === 'Bayar di Kasir') {
-    paymentStatus = 'Lunas';
   }
 
   return {

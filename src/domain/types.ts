@@ -7,11 +7,11 @@ export type OrderStatus =
   | 'Selesai'
   | 'Dibatalkan';
 
-export type PaymentMethod = 'qris' | 'ewallet' | 'kasir';
+export type PaymentMethod = 'qris' | 'ewallet';
 
 export type EwalletProvider = 'GoPay' | 'OVO' | 'DANA' | 'ShopeePay';
 
-export type PaymentStatus = 'Lunas' | 'Bayar di Kasir' | 'Refund';
+export type PaymentStatus = 'Lunas' | 'Refund';
 
 export type OrderSource = 'online' | 'kasir';
 
@@ -79,7 +79,16 @@ export interface Voucher {
 
 export interface DynamicPickupSlot {
   id: string;
-  timeLabel: string; // e.g., "14.30"
+  /** Bucket key, e.g. "21.45" */
+  bucketKey: string;
+  /** Window start label, e.g. "21.45" */
+  startLabel: string;
+  /** Window end label, e.g. "21.59" */
+  endLabel: string;
+  /** Human readable range, e.g. "21.45 – 21.59" */
+  rangeLabel: string;
+  /** Earliest valid pickup time inside this window (e.g. "21.46" for first window, "22.00" for next) */
+  timeLabel: string;
   minutesFromMidnight: number;
   offsetMinutes: number; // >= 15
   capacity: number; // 10

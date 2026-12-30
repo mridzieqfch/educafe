@@ -140,8 +140,8 @@ export function CustomerMenuView({ onOpenCart, onOpenStatus }: CustomerMenuViewP
               Pesan dari kelas, tinggal ambil saat siap.
             </h1>
             <p className="mt-1.5 text-sm text-[#D5EFE4] leading-relaxed">
-              Pilih menu, bayar QRIS atau kasir, lalu ambil langsung di counter EduCafe ITPLN
-              tanpa menunggu antrean panjang.
+              Pilih menu dan jam ambil sendiri (min. 15 menit), bayar non-tunai lewat QRIS atau
+              E-Wallet, lalu langsung ambil saat siap tanpa antre.
             </p>
           </div>
 

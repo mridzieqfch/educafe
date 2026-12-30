@@ -12,6 +12,7 @@ import {
   buildOrderFromCart,
   canCancelOrder,
   formatTimeFromDate,
+  getEarlyPickupInfo,
   reconcileCartWithMenu,
   transitionOrderStatus,
   updateCartItemQuantity,
@@ -34,7 +35,7 @@ import type {
   ToastMessage,
 } from '../domain/types';
 
-const STATE_STORAGE_KEY = 'educafe_itpln_state_v6';
+const STATE_STORAGE_KEY = 'educafe_itpln_state_v7';
 const CART_STORAGE_KEY = 'educafe_itpln_cart_v5';
 const PROFILE_STORAGE_KEY = 'educafe_itpln_profile_v5';
 const MY_ORDERS_STORAGE_KEY = 'educafe_itpln_my_orders_v5';
@@ -383,9 +384,14 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
             myIds.has(order.id)
           ) {
             if (soundRef.current) playCafeChime('ready');
+            const early = getEarlyPickupInfo(order, new Date());
             pushToast({
-              title: `Pesanan ${order.code} Siap Diambil!`,
-              description: `Tunjukkan PIN ${order.pickupPin} di counter EduCafe ITPLN.`,
+              title: early.isEarly
+                ? `Pesanan ${order.code} Siap Lebih Awal!`
+                : `Pesanan ${order.code} Siap Diambil!`,
+              description: early.isEarly
+                ? `Selesai ${early.minutesEarlier} mnt lebih cepat dari jadwal ${order.pickupTime} WIB · PIN ${order.pickupPin}.`
+                : `Tunjukkan PIN ${order.pickupPin} di counter EduCafe ITPLN.`,
               tone: 'success',
             });
           }
@@ -778,11 +784,18 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
         playCafeChime('ready');
       }
 
+      const earlyInfo =
+        nextStatus === 'Siap diambil'
+          ? getEarlyPickupInfo({ ...target, status: 'Siap diambil' }, new Date())
+          : { isEarly: false, minutesEarlier: 0 };
+
       pushToast({
         title: `Pesanan ${target.code} → ${nextStatus}`,
         description:
           nextStatus === 'Siap diambil'
-            ? `Notifikasi ambil terkirim ke ${target.customerName}.`
+            ? earlyInfo.isEarly
+              ? `Selesai ${earlyInfo.minutesEarlier} mnt lebih awal — notifikasi langsung terkirim ke ${target.customerName}.`
+              : `Notifikasi ambil terkirim ke ${target.customerName}.`
             : `${target.customerName} · diperbarui oleh ${actor}`,
         tone: nextStatus === 'Dibatalkan' ? 'warning' : 'success',
       });

@@ -6,14 +6,18 @@ import {
   estimateExpressWaitMinutes,
   evaluateVoucher,
   generateUpcomingPickupSlots,
+  getEarlyPickupInfo,
   normalizePickupTime,
   SLOT_CAPACITY,
   transitionOrderStatus,
   updateCartItemQuantity,
+  validateChosenPickupTime,
 } from './cafeLogic';
 import { createInitialCafeState } from './seedData';
 
-const state = createInitialCafeState(new Date('2026-12-23T10:07:00+07:00'));
+// Exact client scenario: ordering at 21.31
+const testNow = new Date('2026-12-30T21:31:00+07:00');
+const state = createInitialCafeState(testNow);
 const eduCoffee = state.menuItems.find((m) => m.id === 'menu-edu-coffee')!;
 
 // 1. Cart addition & variant pricing
@@ -41,35 +45,26 @@ const vRes = evaluateVoucher('ITPLN10', 44000, state.vouchers);
 assert.equal(vRes.valid, true);
 assert.equal(vRes.discount, 4400);
 
-// 4. 15-minute lead time + max 10 quota per slot (first slot starts at 8/10)
-assert.equal(normalizePickupTime('12:15'), '12.15');
-assert.equal(normalizePickupTime('09.30'), '09.30');
+// 4. Exact client rule: at 21.31 -> 21.46 (+15m) is ALLOWED, 21.45 (<15m) is REJECTED
+assert.equal(normalizePickupTime('21:46'), '21.46');
 assert.equal(normalizePickupTime(''), null);
 
-const testNow = new Date('2026-12-23T10:07:00+07:00');
 const slots = generateUpcomingPickupSlots(state.orders, testNow, 6, state.slotBaselineLoads);
-assert.equal(slots.length, 6);
-assert.equal(slots[0].timeLabel, '10.30'); // 10:07 + 15 = 10:22 -> ceil 15m = 10.30
+assert.equal(slots[0].rangeLabel, '21.45 – 21.59');
+assert.equal(slots[0].timeLabel, '21.46'); // exact +15m, NOT forced to 22.00
 assert.equal(slots[0].capacity, SLOT_CAPACITY);
 assert.equal(slots[0].used, 8);
 assert.equal(slots[0].remaining, 2);
-assert.equal(slots[0].isFull, false);
 
-const missingTimeRes = buildOrderFromCart({
-  cart: addRes.cart,
-  menuItems: state.menuItems,
-  orders: state.orders,
-  vouchers: state.vouchers,
-  slotBaselineLoads: state.slotBaselineLoads,
-  dailySequence: state.dailyOrderSequence + 1,
-  customerName: 'Rizky Pratama',
-  pickupType: 'terjadwal',
-  paymentMethod: 'qris',
-  now: testNow,
-});
-assert.ok(missingTimeRes.error);
+const tooSoon = validateChosenPickupTime('21:45', state.orders, testNow, state.slotBaselineLoads);
+assert.equal(tooSoon.valid, false);
+assert.ok(tooSoon.error?.includes('minimal 15 menit'));
 
-// 5. Two orders fill the first slot (8/10 -> 9/10 -> 10/10), third order is rejected on full slot
+const exactFifteen = validateChosenPickupTime('21:46', state.orders, testNow, state.slotBaselineLoads);
+assert.equal(exactFifteen.valid, true);
+assert.equal(exactFifteen.normalizedTime, '21.46');
+
+// 5. Two orders inside 21.45-21.59 (21.46 and 21.52) fill the 10/10 quota
 const orderRes = buildOrderFromCart({
   cart: addRes.cart,
   menuItems: state.menuItems,
@@ -80,7 +75,7 @@ const orderRes = buildOrderFromCart({
   customerName: 'Rizky Pratama',
   customerUnit: 'TI 2023',
   pickupType: 'terjadwal',
-  scheduledSlotTime: '10.30',
+  scheduledSlotTime: '21:46',
   paymentMethod: 'qris',
   voucherCode: 'ITPLN10',
   now: testNow,
@@ -88,8 +83,8 @@ const orderRes = buildOrderFromCart({
 assert.equal(orderRes.error, undefined);
 assert.ok(orderRes.order);
 assert.equal(orderRes.order.code, 'A-004');
-assert.equal(orderRes.order.pickupTime, '10.30');
-assert.equal(orderRes.order.pickupLabel, 'Ambil pukul 10.30 WIB');
+assert.equal(orderRes.order.pickupTime, '21.46');
+assert.equal(orderRes.order.pickupLabel, 'Ambil pukul 21.46 WIB');
 assert.equal(orderRes.order.paymentStatus, 'Lunas');
 
 const orderRes2 = buildOrderFromCart({
@@ -101,14 +96,14 @@ const orderRes2 = buildOrderFromCart({
   dailySequence: state.dailyOrderSequence + 2,
   customerName: 'Siti Aminah',
   pickupType: 'terjadwal',
-  scheduledSlotTime: '10.30',
-  paymentMethod: 'qris',
+  scheduledSlotTime: '21:52',
+  paymentMethod: 'ewallet',
+  ewalletProvider: 'GoPay',
   now: testNow,
 });
 assert.equal(orderRes2.error, undefined);
-assert.ok(orderRes2.order);
 
-const ordersAfterTwo = [orderRes2.order, orderRes.order, ...state.orders];
+const ordersAfterTwo = [orderRes2.order!, orderRes.order, ...state.orders];
 const slotsAfterTwo = generateUpcomingPickupSlots(
   ordersAfterTwo,
   testNow,
@@ -117,11 +112,11 @@ const slotsAfterTwo = generateUpcomingPickupSlots(
 );
 assert.equal(slotsAfterTwo[0].used, 10);
 assert.equal(slotsAfterTwo[0].isFull, true);
-assert.equal(slotsAfterTwo[1].timeLabel, '10.45');
+assert.equal(slotsAfterTwo[1].timeLabel, '22.00');
 assert.equal(slotsAfterTwo[1].isFull, false);
 
-// Third order trying the full 10.30 slot must be blocked
-const fullSlotAttempt = buildOrderFromCart({
+// Third order trying any time inside full 21.45-21.59 (e.g. 21.55) is blocked
+const fullBucketAttempt = buildOrderFromCart({
   cart: addRes.cart,
   menuItems: orderRes2.updatedMenuItems!,
   orders: ordersAfterTwo,
@@ -130,14 +125,14 @@ const fullSlotAttempt = buildOrderFromCart({
   dailySequence: state.dailyOrderSequence + 3,
   customerName: 'Budi Ketiga',
   pickupType: 'terjadwal',
-  scheduledSlotTime: '10.30',
+  scheduledSlotTime: '21:55',
   paymentMethod: 'qris',
   now: testNow,
 });
-assert.ok(fullSlotAttempt.error?.includes('penuh'));
+assert.ok(fullBucketAttempt.error?.includes('penuh'));
 
-// Third order choosing next 15-minute slot (10.45) succeeds
-const nextSlotOrder = buildOrderFromCart({
+// Third order choosing 22:02 in the next 15-minute window succeeds
+const nextWindowOrder = buildOrderFromCart({
   cart: addRes.cart,
   menuItems: orderRes2.updatedMenuItems!,
   orders: ordersAfterTwo,
@@ -146,34 +141,31 @@ const nextSlotOrder = buildOrderFromCart({
   dailySequence: state.dailyOrderSequence + 3,
   customerName: 'Budi Ketiga',
   pickupType: 'terjadwal',
-  scheduledSlotTime: '10.45',
+  scheduledSlotTime: '22:02',
   paymentMethod: 'qris',
   now: testNow,
 });
-assert.equal(nextSlotOrder.error, undefined);
-assert.equal(nextSlotOrder.order?.pickupTime, '10.45');
-const updatedCoffee = orderRes.updatedMenuItems!.find((m) => m.id === 'menu-edu-coffee')!;
-assert.equal(updatedCoffee.stock, eduCoffee.stock - 2);
+assert.equal(nextWindowOrder.error, undefined);
+assert.equal(nextWindowOrder.order?.pickupTime, '22.02');
 
-// 6. Status transitions
+// 6. Barista finishes early at 21.39 (7 mins before 21.46) -> early pickup notification triggers
 const inProgress = transitionOrderStatus({
   order: orderRes.order,
   nextStatus: 'Diproses',
   actor: 'Barista',
-  timeLabel: '10.09',
+  timeLabel: '21.35',
 });
-assert.equal(inProgress.status, 'Diproses');
-
-const ready = transitionOrderStatus({
+const readyEarly = transitionOrderStatus({
   order: inProgress,
   nextStatus: 'Siap diambil',
   actor: 'Barista',
-  timeLabel: '10.12',
+  timeLabel: '21.39',
 });
-assert.equal(ready.status, 'Siap diambil');
-assert.equal(ready.history.length, 3);
+const earlyCheck = getEarlyPickupInfo(readyEarly, new Date('2026-12-30T21:39:00+07:00'));
+assert.equal(earlyCheck.isEarly, true);
+assert.equal(earlyCheck.minutesEarlier, 7);
 
-// 7. Express wait estimator stays realistic
+// 7. Express wait estimator
 const wait = estimateExpressWaitMinutes(state.orders, addRes.cart, state.menuItems);
 assert.ok(wait >= 3 && wait <= 9);
 

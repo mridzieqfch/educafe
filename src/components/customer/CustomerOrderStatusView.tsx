@@ -16,6 +16,7 @@ import {
   canCancelOrder,
   formatCustomizationSummary,
   formatRupiah,
+  getEarlyPickupInfo,
   getPaymentMethodLabel,
 } from '../../domain/cafeLogic';
 import type { OrderRating, OrderStatus } from '../../domain/types';
@@ -39,6 +40,7 @@ export function CustomerOrderStatusView({
 }: CustomerOrderStatusViewProps) {
   const {
     state,
+    now,
     myOrderIds,
     activeOrderId,
     setActiveOrderId,
@@ -90,10 +92,7 @@ export function CustomerOrderStatusView({
   const isReady = currentOrder.status === 'Siap diambil';
   const isCompleted = currentOrder.status === 'Selesai';
   const stepIdx = STEPS.findIndex((s) => s.status === currentOrder.status);
-  const savedMins = Math.max(
-    0,
-    state.manualBaselineMinutes - currentOrder.estimatedWaitMinutes
-  );
+  const earlyInfo = getEarlyPickupInfo(currentOrder, now);
 
   const queueAhead = state.orders.filter(
     (o) =>
@@ -105,9 +104,13 @@ export function CustomerOrderStatusView({
   const statusHero = isReady
     ? {
         bg: 'from-[#0A5A44] to-[#118261]',
-        badge: 'SIAP DIAMBIL',
-        title: 'Pesananmu sudah siap di counter!',
-        subtitle: `Langsung ambil di Pickup Counter EduCafe tanpa antre kasir. Tunjukkan nomor ${currentOrder.code} & PIN ${currentOrder.pickupPin}.`,
+        badge: earlyInfo.isEarly ? 'SIAP LEBIH AWAL' : 'SIAP DIAMBIL',
+        title: earlyInfo.isEarly
+          ? 'Yeay! Pesananmu selesai lebih cepat!'
+          : 'Pesananmu sudah siap di counter!',
+        subtitle: earlyInfo.isEarly
+          ? `Barista selesai ${earlyInfo.minutesEarlier} menit lebih awal dari jadwal ${currentOrder.pickupTime} WIB — sudah bisa langsung diambil sekarang! Tunjukkan nomor ${currentOrder.code} & PIN ${currentOrder.pickupPin}.`
+          : `Langsung ambil di Pickup Counter EduCafe tanpa antre kasir. Tunjukkan nomor ${currentOrder.code} & PIN ${currentOrder.pickupPin}.`,
       }
     : currentOrder.status === 'Diproses'
       ? {
@@ -256,15 +259,18 @@ export function CustomerOrderStatusView({
                 <span className="w-9 h-9 rounded-xl bg-[#0F6B54] text-white flex items-center justify-center shrink-0">
                   <Timer className="w-4.5 h-4.5" aria-hidden="true" />
                 </span>
-                <div>
-                  <p className="text-xs sm:text-sm font-extrabold text-[#0B4D3C]">
-                    Datang pukul {currentOrder.pickupTime} WIB — langsung ambil tanpa antre kasir
-                  </p>
-                  <p className="text-[11px] sm:text-xs text-[#376354]">
-                    Tanpa menunggu antrean fisik {state.manualBaselineMinutes} menit di lokasi ·
-                    Kuota terjaga maks. 10 pesanan per 15 menit.
-                  </p>
-                </div>
+            <div>
+              <p className="text-xs sm:text-sm font-extrabold text-[#0B4D3C]">
+                {earlyInfo.isEarly
+                  ? `Siap ${earlyInfo.minutesEarlier} menit lebih cepat dari jadwal ${currentOrder.pickupTime} WIB`
+                  : `Jadwal ambil pukul ${currentOrder.pickupTime} WIB — tanpa antre kasir`}
+              </p>
+              <p className="text-[11px] sm:text-xs text-[#376354]">
+                {earlyInfo.isEarly
+                  ? 'Kamu tidak perlu menunggu sampai jam jadwal — langsung datang ke counter EduCafe sekarang.'
+                  : 'Jika barista menyelesaikan pesananmu lebih cepat sebelum 15 menit, kamu akan langsung dikabari di halaman ini.'}
+              </p>
+            </div>
               </div>
             </div>
           )}
